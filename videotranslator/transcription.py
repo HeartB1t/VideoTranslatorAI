@@ -6,6 +6,7 @@ from collections.abc import Callable, Iterable
 from typing import Any
 
 from .hotwords import to_whisper_param
+from .job_cancel import raise_if_cancelled
 
 LogCallback = Callable[[str], None]
 
@@ -59,10 +60,15 @@ def build_transcribe_kwargs(
 
 
 def normalize_whisper_segments(raw_segments: Iterable[Any]) -> list[dict[str, Any]]:
-    """Convert faster-Whisper segments to plain dicts and drop adjacent dupes."""
+    """Convert faster-Whisper segments to plain dicts and drop adjacent dupes.
+
+    faster-Whisper decodes lazily while this loop pulls the segments, so the
+    GUI Stop button is checked here, once per segment.
+    """
     out: list[dict[str, Any]] = []
     prev_text: str | None = None
     for segment in raw_segments:
+        raise_if_cancelled()
         text = (getattr(segment, "text", "") or "").strip()
         if text and text != prev_text:
             out.append(

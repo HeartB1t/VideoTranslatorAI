@@ -484,3 +484,146 @@ class SilentVoiceTests(unittest.TestCase):
     def test_cloning_engine_with_some_audio_is_kept(self):
         self._run(["uno", "due"], "xtts", (None, b"wav"))
         self.assertEqual(self.calls["files"], ["seg_0000.wav", "seg_0001.wav"])
+
+
+class StopRequestTests(unittest.TestCase):
+    """The GUI Stop button: no half-made output survives a stop.
+
+    These runs dub subtitles confirmed in the editor: the .srt with the user's
+    corrections is kept.
+    """
+
+    def setUp(self):
+        from videotranslator import job_cancel
+        self.job_cancel = job_cancel
+        job_cancel.reset()
+        self.addCleanup(job_cancel.reset)
+        tmp_obj = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp_obj.cleanup)
+        self.tmp = tmp_obj.name
+        self.video = os.path.join(self.tmp, "input.mp4")
+        Path(self.video).write_bytes(b"fake")
+        self.output = os.path.join(self.tmp, "out.mp4")
+
+    def _run(self, runtime, *, mux=None, **kwargs):
+        def default_mux(_video, _track, output, **_kw):
+            Path(output).write_bytes(b"video")
+        with mock.patch.object(pipeline_runner, "get_duration", return_value=1.0), \
+                mock.patch.object(pipeline_runner, "mux_video", side_effect=mux or default_mux), \
+                contextlib.redirect_stdout(io.StringIO()):
+            return translate_video(
+                self.video, output=self.output, lang_target="it", no_demucs=True,
+                difficulty_profile_enabled=False, runtime=runtime,
+                segments_override=[{"start": 0.0, "end": 1.0, "text_src": "hi",
+                                    "text_tgt": "ciao"}],
+                **kwargs)
+
+    def _dub_runtime(self, **overrides):
+        def track(*_a, metrics_csv_path=None, **_kw):
+            if metrics_csv_path:
+                Path(metrics_csv_path).write_text("seg\n", encoding="utf-8")
+            return "track.wav"
+        fields = dict(generate_tts=lambda *_a, **_kw: _write_audio(self.tmp, ["tts.wav"]),
+                      build_dubbed_track=track)
+        fields.update(overrides)
+        return dataclasses.replace(_subs_only_runtime(self.tmp), **fields)
+
+    def _leftovers(self):
+        return sorted(name for name in os.listdir(self.tmp) if name.startswith("out"))
+
+    def test_a_stop_during_the_mux_removes_every_output_of_the_run(self):
+        def mux(_video, _track, output, **_kw):
+            Path(output).write_bytes(b"half")
+            self.job_cancel.request_cancel()
+        with self.assertRaises(self.job_cancel.JobCancelled):
+            self._run(self._dub_runtime(), mux=mux)
+        self.assertEqual(self._leftovers(), ["out.srt"])
+
+    def test_a_stop_during_the_voice_never_reaches_the_mux(self):
+        def tts(*_a, **_kw):
+            self.job_cancel.request_cancel()
+            return []
+        mux = mock.Mock()
+        with self.assertRaises(self.job_cancel.JobCancelled):
+            self._run(self._dub_runtime(generate_tts=tts), mux=mux)
+        mux.assert_not_called()
+        self.assertEqual(self._leftovers(), ["out.srt"])
+
+    def test_a_stop_during_lip_sync_is_not_a_finished_video(self):
+        # Wav2Lip killed by the stop exits with an error; the lip sync
+        # fallback must not keep the dub as if the job had finished.
+        def lipsync(*_a, **_kw):
+            self.job_cancel.request_cancel()
+            raise RuntimeError("Wav2Lip failed (exit -15)")
+        runtime = self._dub_runtime(has_enough_faces=lambda *_a: (True, 1.0, 15, 15),
+                                    apply_lipsync=lipsync)
+        with self.assertRaises(self.job_cancel.JobCancelled):
+            self._run(runtime, use_lipsync=True)
+        self.assertEqual(self._leftovers(), ["out.srt"])
+
+    def test_without_a_stop_the_outputs_stay(self):
+        result = self._run(self._dub_runtime())
+        self.assertEqual(result["video"], self.output)
+        self.assertEqual(self._leftovers(), ["out.mp4", "out.srt", "out_metrics.csv"])
+
+    def test_a_stop_brings_back_the_files_of_an_earlier_run(self):
+        self._run(self._dub_runtime())
+        for name in ("out.mp4", "out_metrics.csv"):
+            Path(self.tmp, name).write_text("earlier")
+
+        def mux(_video, _track, output, **_kw):
+            Path(output).write_bytes(b"half")
+            self.job_cancel.request_cancel()
+        with self.assertRaises(self.job_cancel.JobCancelled):
+            self._run(self._dub_runtime(), mux=mux)
+        self.assertEqual(self._leftovers(), ["out.mp4", "out.srt", "out_metrics.csv"])
+        for name in ("out.mp4", "out_metrics.csv"):
+            self.assertEqual(Path(self.tmp, name).read_text(), "earlier")
+
+    def test_an_earlier_output_is_kept_when_the_stop_comes_before_writing(self):
+        Path(self.output).write_bytes(b"previous run")
+
+        def tts(*_a, **_kw):
+            self.job_cancel.request_cancel()
+            return []
+        with self.assertRaises(self.job_cancel.JobCancelled):
+            self._run(self._dub_runtime(generate_tts=tts), no_subs=True)
+        self.assertEqual(Path(self.output).read_bytes(), b"previous run")
+
+
+class DiarizationWithoutTokenTests(unittest.TestCase):
+    def _run(self, hf_token):
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            video = os.path.join(tmp_dir, "input.mp4")
+            Path(video).write_bytes(b"fake")
+            diarize = mock.Mock(return_value=[])
+            runtime = dataclasses.replace(
+                _subs_only_runtime(tmp_dir),
+                transcribe=lambda *_a, **_kw: ([{"start": 0.0, "end": 1.0, "text": "hi"}], "en"),
+                split_on_punctuation=lambda segs: segs,
+                merge_short_segments=lambda segs, **_kw: segs,
+                diarize_audio=diarize,
+                assign_speakers=lambda segs, _diar: segs,
+                translate_segments=lambda segs, *_a, **_kw: [
+                    dict(s, text_src=s["text"], text_tgt="ciao") for s in segs],
+            )
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                translate_video(
+                    video, output=os.path.join(tmp_dir, "out.mp4"), lang_target="it",
+                    no_demucs=True, subs_only=True, use_diarization=True,
+                    hf_token=hf_token, slot_expansion=False, sentence_repair=False,
+                    whisper_sanity=False, difficulty_profile_enabled=False,
+                    runtime=runtime)
+        return out.getvalue(), diarize
+
+    def test_missing_token_is_said_in_the_log(self):
+        log, diarize = self._run("  ")
+        diarize.assert_not_called()
+        self.assertIn("Diarization skipped: no Hugging Face token", log)
+
+    def test_with_a_token_there_is_no_warning(self):
+        log, diarize = self._run("hf_secret_value")
+        diarize.assert_called_once()
+        self.assertNotIn("Diarization skipped", log)
+        self.assertNotIn("hf_secret_value", log)

@@ -41,13 +41,17 @@ class _Bevel:
     ``outer``, the frame that carries the edge, so a call site places it
     like any button. ``set_selected(True)`` keeps the key sunk (a chosen
     profile or voice). ``primary`` picks the keyboard focus ring: FG around
-    an accent-filled key, the accent around the others.
+    an accent-filled key, the accent around the others. ``face_fn(enabled)``,
+    when given, returns the face colour for the state: a ``state`` change
+    then repaints the face too (a red Stop key that turns grey when idle).
     """
 
     def __init__(self, parent: tk.Misc, *, palette_fn: Callable[[], Palette],
                  scale_fn: Callable[[], float] | None = None, primary: bool = False,
+                 face_fn: Callable[[bool], str] | None = None,
                  **options) -> None:
         self._ready = False
+        self._face_fn = face_fn
         self._palette_fn = palette_fn
         self._scale_fn = scale_fn or (lambda: 1.0)
         self._primary = primary
@@ -79,6 +83,9 @@ class _Bevel:
     def configure(self, cnf=None, **kw):
         result = super().configure(cnf, **kw)
         keys = set(kw) | (set(cnf) if isinstance(cnf, dict) else set())
+        if self._ready and self._face_fn is not None and "state" in keys:
+            enabled = str(self.cget("state")) != "disabled"
+            super().configure(bg=self._face_fn(enabled))
         if self._ready and keys & _PAINT_OPTIONS:
             self.repaint()
         return result

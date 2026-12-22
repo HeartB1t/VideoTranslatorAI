@@ -11,6 +11,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
+from videotranslator.job_cancel import raise_if_cancelled
 from videotranslator.timing import compute_segment_speed, estimate_tts_duration_s
 from videotranslator.tts_audio import (
     concat_wavs,
@@ -107,6 +108,7 @@ def generate_tts_xtts(
         counter_lock = threading.Lock()
 
         def gen_one(i: int) -> None:
+            raise_if_cancelled()
             seg = segments[i]
             out = files[i]
             text = (seg.get("text_tgt") or seg.get("text") or "").strip()
@@ -133,6 +135,8 @@ def generate_tts_xtts(
             )
             try:
                 with tts_lock:
+                    # Checked under the lock: the queued sentences wait here.
+                    raise_if_cancelled()
                     tts_model.tts_to_file(
                         text=text,
                         speaker_wav=spk_ref,
@@ -159,6 +163,7 @@ def generate_tts_xtts(
                         retry_path = out + f".retry{retry_n}"
                         try:
                             with tts_lock:
+                                raise_if_cancelled()
                                 torch_module.manual_seed(seed)
                                 if torch_module.cuda.is_available():
                                     torch_module.cuda.manual_seed_all(seed)
@@ -212,6 +217,7 @@ def generate_tts_xtts(
                             split_path = out + ".split.wav"
                             try:
                                 with tts_lock:
+                                    raise_if_cancelled()
                                     tts_model.tts_to_file(
                                         text=part1,
                                         speaker_wav=spk_ref,

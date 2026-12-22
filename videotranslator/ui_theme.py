@@ -78,11 +78,15 @@ class Palette:
     OK: str
     WARN: str
     ERR: str
+    DANGER: str        # face of a destructive key (Stop): red on every theme
+    DANGER_HOVER: str
+    DANGER_FG: str
     border_px: int = 1  # card frame thickness: 3 gives the "chunky" skins
 
     COLOR_FIELDS = (
         "BG", "SURFACE", "FIELD", "BORDER", "FG", "FG2", "SEL", "BTN",
         "ACC", "ACC_HOVER", "ACC_SOFT", "ACC_FG", "OK", "WARN", "ERR",
+        "DANGER", "DANGER_HOVER", "DANGER_FG",
     )
 
     def colors(self) -> dict[str, str]:
@@ -219,6 +223,23 @@ def derive_accent(base_hex: str, surface_hex: str, dark: bool) -> tuple[str, str
     return acc, hover, soft, fg
 
 
+# A red that keeps white text above 4.5:1, also once hovered. Fixed instead of
+# derived from ERR: some themes use ERR for dark text (dex, handheld), and a
+# Stop key must read as "stop" whatever the theme or the accent.
+_DANGER_BASE = "#c62828"
+
+
+def derive_danger(dark: bool) -> tuple[str, str, str]:
+    """Return ``(face, hover, fg)`` of a destructive key such as Stop.
+
+    The hover goes the way the accent hover goes: lighter on dark themes,
+    darker on light ones.
+    """
+    face = _DANGER_BASE
+    hover = lighten(face, 0.08) if dark else darken(face, 0.12)
+    return face, hover, "#ffffff"
+
+
 def _find_free_value(start: str, seen: set[str]) -> str:
     """Find a colour close to ``start`` that is not in ``seen``.
 
@@ -292,6 +313,8 @@ def resolve_palette(theme: str, accent: str = DEFAULT_ACCENT,
     acc, hover, soft, fg = derive_accent(acc_base, str(base["SURFACE"]), bool(base["dark"]))
     raw = {f: str(base[f]) for f in _BASE_FIELDS}
     raw.update({"ACC": acc, "ACC_HOVER": hover, "ACC_SOFT": soft, "ACC_FG": fg})
+    danger, danger_hover, danger_fg = derive_danger(bool(base["dark"]))
+    raw.update({"DANGER": danger, "DANGER_HOVER": danger_hover, "DANGER_FG": danger_fg})
     ordered = {f: raw[f] for f in Palette.COLOR_FIELDS}
     colors = _ensure_distinct(ordered, TK_DEFAULT_COLORS)
     return Palette(name=theme, dark=bool(base["dark"]), font_family=str(base["font"]),

@@ -20,6 +20,7 @@ from videotranslator.input_source import (
     is_probable_url,
     normalize_input_path,
 )
+from videotranslator.job_cancel import discard_on_cancel, raise_if_cancelled
 from videotranslator.media import (
     build_extract_audio_cmd,
     media_path_arg,
@@ -226,10 +227,13 @@ def extract_music(
         else:
             convert_source = media_path
 
-        ffmpeg_runner(
-            build_convert_cmd(convert_source, out_path, fmt, bitrate=bitrate),
-            "extract audio",
-        )
+        raise_if_cancelled()
+        with discard_on_cancel() as outputs:
+            outputs.add(out_path)
+            ffmpeg_runner(
+                build_convert_cmd(convert_source, out_path, fmt, bitrate=bitrate),
+                "extract audio",
+            )
 
     if log_cb is not None:
         log_cb(f"     -> {out_path}")

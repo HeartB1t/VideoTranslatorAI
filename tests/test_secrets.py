@@ -1,9 +1,10 @@
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from videotranslator.config import load_json_config, write_json_config
-from videotranslator.secrets import load_secret_token, save_secret_token
+from videotranslator.secrets import delete_secret_token, load_secret_token, save_secret_token
 
 
 class FakeKeyring:
@@ -20,6 +21,49 @@ class FakeKeyring:
         if self.fail:
             raise RuntimeError("keyring unavailable")
         self.values[(service_name, username)] = password
+
+    def delete_password(self, service_name: str, username: str) -> None:
+        if self.fail:
+            raise RuntimeError("keyring unavailable")
+        del self.values[(service_name, username)]
+
+
+class DeleteSecretTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.config_path = Path(tmp.name) / "config.json"
+        write_json_config(self.config_path, {"hf_token": "old", "lang": "it"})
+
+    def _delete(self, keyring):
+        return delete_secret_token(keyring_backend=keyring, config_path=self.config_path)
+
+    def test_delete_clears_keyring_and_config(self):
+        keyring = FakeKeyring()
+        keyring.set_password("VideoTranslatorAI", "hf_token", "tok")
+        self.assertTrue(self._delete(keyring))
+        self.assertEqual(keyring.values, {})
+        self.assertEqual(load_json_config(self.config_path), {"lang": "it"})
+        self.assertTrue(self._delete(keyring))           # nothing stored: no error
+
+    def test_delete_without_a_keyring_clears_the_config(self):
+        class NoKeyringError(RuntimeError):
+            pass
+
+        no_backend = mock.Mock()
+        no_backend.get_password.side_effect = NoKeyringError("no backend")
+        for keyring in (None, no_backend):
+            write_json_config(self.config_path, {"hf_token": "old"})
+            with self.subTest(keyring=keyring):
+                self.assertTrue(self._delete(keyring))
+                self.assertEqual(load_json_config(self.config_path), {})
+
+    def test_delete_reports_a_copy_that_may_remain(self):
+        self.assertFalse(self._delete(FakeKeyring(fail=True)))
+        self.assertEqual(load_json_config(self.config_path), {"lang": "it"})
+        write_json_config(self.config_path, {"hf_token": "old"})
+        with mock.patch("videotranslator.secrets.write_json_config", side_effect=OSError(28, "full")):
+            self.assertFalse(self._delete(None))
 
 
 class SecretsTests(unittest.TestCase):

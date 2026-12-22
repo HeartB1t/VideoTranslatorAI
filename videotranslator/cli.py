@@ -254,6 +254,16 @@ def _run_extract_audio(args: argparse.Namespace, files: Sequence[str], legacy) -
     return failed
 
 
+def batch_failure_summary(failed: Sequence[str], total: int, *,
+                          is_url=lambda _item: False) -> str:
+    """One closing line for a batch: how many inputs failed, and which.
+
+    A local file is named by its file name, a URL in full.
+    """
+    names = [item if is_url(item) else (Path(item).name or item) for item in failed]
+    return f"[!] {len(failed)} of {total} inputs failed: {', '.join(names)}"
+
+
 def _translate_url(job, legacy) -> bool:
     """Download ``job.video_in`` (a URL) and translate the local copy; False on failure.
 
@@ -370,12 +380,12 @@ def _cli(argv: Sequence[str] | None = None) -> None:
         print(f"[!] Hotwords config error: {exc}", flush=True)
         sys.exit(2)
 
-    failed = 0
+    failed_inputs: list[str] = []
     for f in files:
         # Only a local path that does not exist is a "file not found".
         if not is_probable_url(f) and not os.path.exists(f):
             print(f"[!] File not found: {f}")
-            failed += 1
+            failed_inputs.append(f)
             continue
         # A local path becomes absolute, so a name like "-weird.mp4" is never
         # read as an option by the ffmpeg steps downstream (URLs pass through).
@@ -423,14 +433,24 @@ def _cli(argv: Sequence[str] | None = None) -> None:
         )
         if is_probable_url(f):
             # translate_video only reads local files.
-            failed += not _translate_url(job, legacy)
+            if not _translate_url(job, legacy):
+                failed_inputs.append(f)
             continue
         try:
             run_translation_job(job, runner=legacy.translate_video)
         except (TranslationUnavailableError, TtsUnavailableError) as exc:
             print(f"[!] {exc}", flush=True)
-            failed += 1
-    if failed:
+            failed_inputs.append(f)
+        except (RuntimeError, OSError) as exc:
+            # A corrupt file must not stop the rest of a batch.
+            if len(files) == 1:
+                raise
+            print(f"[!] Translation failed for {f}: {type(exc).__name__}: {exc}", flush=True)
+            failed_inputs.append(f)
+    if failed_inputs:
+        if len(files) > 1:
+            print(batch_failure_summary(failed_inputs, len(files), is_url=is_probable_url),
+                  flush=True)
         sys.exit(1)
 
 

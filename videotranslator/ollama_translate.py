@@ -23,6 +23,7 @@ from .document_context import (
     build_summary_prompt as _build_summary_prompt,
     is_summary_useful as _is_summary_useful,
 )
+from .job_cancel import raise_if_cancelled
 from .ollama_cove import (
     CoVeMetrics as _CoVeMetrics,
     build_verification_prompt as _cove_build_verification_prompt,
@@ -351,6 +352,7 @@ def translate_with_ollama(
             _no_answer += isinstance(_ctx_err, requests.Timeout)
 
     for i, seg in enumerate(segments):
+        raise_if_cancelled()
         text = (seg.get("text") or "").strip()
         slot_s = max(0.0, float(seg.get("end", 0)) - float(seg.get("start", 0)))
 

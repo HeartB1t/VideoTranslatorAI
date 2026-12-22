@@ -379,6 +379,8 @@ CARD = globals()["CARD"]; BORDER = globals()["BORDER"]; PILL = globals()["PILL"]
 SURFACE = globals()["SURFACE"]; FIELD = globals()["FIELD"]; BTN = globals()["BTN"]
 ACC_HOVER = globals()["ACC_HOVER"]; ACC_SOFT = globals()["ACC_SOFT"]; ACC_FG = globals()["ACC_FG"]
 OK = globals()["OK"]; WARN = globals()["WARN"]; ERR = globals()["ERR"]
+DANGER = globals()["DANGER"]; DANGER_HOVER = globals()["DANGER_HOVER"]
+DANGER_FG = globals()["DANGER_FG"]
 BORDER_PX = _DEFAULT_PALETTE.border_px     # card frame thickness, set per theme
 
 
@@ -436,8 +438,11 @@ def download_youtube(url: str, out_dir: str) -> str:
     """Downloads a video from YouTube (or any yt-dlp supported site) to out_dir.
     Returns the path of the downloaded file."""
     from videotranslator.input_source import download_url
+    from videotranslator.job_cancel import raise_if_cancelled
 
-    return download_url(url, out_dir, log_cb=lambda msg: print(msg, flush=True))
+    # The GUI Stop button interrupts the download from yt-dlp's progress hook.
+    return download_url(url, out_dir, log_cb=lambda msg: print(msg, flush=True),
+                        cancel_check=raise_if_cancelled)
 
 
 def extract_audio(video_path: str, audio_path: str):
@@ -806,6 +811,13 @@ WAV2LIP_BASE_PKGS = [req.pip_name for req in WAV2LIP_BASE_REQUIREMENTS]
 WAV2LIP_FACE_PKGS = ["new-basicsr", "facexlib"]
 
 from videotranslator.subprocess_utils import ActiveSubprocessRegistry  # noqa: E402
+from videotranslator import job_cancel as _job_cancel  # noqa: E402
+from videotranslator.pasted_paths import (  # noqa: E402
+    VIDEO_EXTENSIONS as _VIDEO_EXTENSIONS,
+    looks_like_path as _looks_like_path,
+    parse_pasted_inputs as _parse_pasted_inputs,
+    paths_named_in as _paths_named_in,
+)
 
 _active_subprocesses = ActiveSubprocessRegistry()
 
@@ -818,6 +830,17 @@ def _register_subprocess(proc: subprocess.Popen) -> None:
 def _unregister_subprocess(proc: subprocess.Popen) -> None:
     """Remove a subprocess from the global registry under a lock."""
     _active_subprocesses.unregister(proc)
+
+
+def _register_job_subprocess(proc: subprocess.Popen) -> None:
+    """Registry entry plus the job's own list: the Stop button terminates it."""
+    _register_subprocess(proc)
+    _job_cancel.track(proc, tree=True)
+
+
+def _unregister_job_subprocess(proc: subprocess.Popen) -> None:
+    _job_cancel.untrack(proc)
+    _unregister_subprocess(proc)
 
 
 def _snapshot_active_subprocesses() -> list[subprocess.Popen]:
@@ -1001,9 +1024,9 @@ def apply_lipsync(video_path: str, audio_path: str, tmp_dir: str) -> str:
         wav2lip_work_dir=WAV2LIP_WORK_DIR,
         ensure_assets=_ensure_wav2lip_assets,
         timeout=WAV2LIP_TIMEOUT,
-        register_subprocess=_register_subprocess,
-        unregister_subprocess=_unregister_subprocess,
-        popen=subprocess.Popen,
+        register_subprocess=_register_job_subprocess,
+        unregister_subprocess=_unregister_job_subprocess,
+        popen=_job_cancel.popen_tree,
         timer_factory=threading.Timer,
         log=print,
     )
@@ -1047,6 +1070,7 @@ KEYRING_USERNAME = "hf_token"
 _KEYRING_MIGRATED = False
 
 from videotranslator.secrets import (  # noqa: E402
+    delete_secret_token as _delete_secret_token,
     import_keyring_backend as _import_keyring_backend,
     load_secret_token as _load_secret_token,
     save_secret_token as _save_secret_token,
@@ -1119,19 +1143,25 @@ def save_hf_token(token: str) -> str:
     """Persist the HF token. Returns 'keyring', 'plaintext' or 'session'.
 
     On Windows without a keyring the token is NOT written in cleartext: it is
-    kept in memory for the session only (status 'session').
+    kept in memory for the session only (status 'session'). The same when the
+    config cannot be written (disk full, read-only). An empty token stores
+    nothing: ``delete_hf_token`` removes the stored one.
     """
     token = (token or "").strip()
     if not token:
         return "keyring"
-    stored_in_keyring = _save_secret_token(
-        token,
-        keyring_backend=_keyring_available(),
-        config_path=CONFIG_PATH,
-        service_name=KEYRING_SERVICE,
-        username=KEYRING_USERNAME,
-        allow_plaintext=_ALLOW_PLAINTEXT_SECRETS,
-    )
+    try:
+        stored_in_keyring = _save_secret_token(
+            token,
+            keyring_backend=_keyring_available(),
+            config_path=CONFIG_PATH,
+            service_name=KEYRING_SERVICE,
+            username=KEYRING_USERNAME,
+            allow_plaintext=_ALLOW_PLAINTEXT_SECRETS,
+        )
+    except OSError as exc:
+        print(f"     ! could not store the HF token: {exc}", flush=True)
+        return "session"
     if stored_in_keyring:
         return "keyring"
     if _ALLOW_PLAINTEXT_SECRETS:
@@ -1139,6 +1169,16 @@ def save_hf_token(token: str) -> str:
               f"storing HF token in plaintext at {CONFIG_PATH}", flush=True)
         return "plaintext"
     return "session"
+
+
+def delete_hf_token() -> bool:
+    """Remove the stored HF token (keyring and config); False if a copy stays."""
+    return _delete_secret_token(
+        keyring_backend=_keyring_available(),
+        config_path=CONFIG_PATH,
+        service_name=KEYRING_SERVICE,
+        username=KEYRING_USERNAME,
+    )
 
 
 from videotranslator.diarization import assign_speakers, diarize_audio  # noqa: E402,F401
@@ -1401,7 +1441,12 @@ class SubtitleEditor(tk.Toplevel):
         self._tooltip_iid: str | None = None
 
         tk.Label(self, text=self._s("editor_hint"),
-                 bg=BG, fg=FG2, font="VT.Base").pack(pady=(10, 4))
+                 bg=BG, fg=FG2, font="VT.Base").pack(pady=(10, 0))
+        # How to edit: the double click on a cell was not discoverable.
+        self._lbl_edit_hint = tk.Label(self, text=self._s("editor_hint_edit"),
+                                       bg=BG, fg=FG2, font="VT.Small",
+                                       wraplength=860, justify="center")
+        self._lbl_edit_hint.pack(pady=(2, 4))
 
         # ── Filter / summary bar ──────────────────────────────────────
         # Counts how many segments carry each flag, plus a checkbox to
@@ -1470,6 +1515,8 @@ class SubtitleEditor(tk.Toplevel):
 
         self._populate()
         self._tree.bind("<Double-1>", self._on_edit)
+        self._tree.bind("<Return>", self._on_edit_selected)
+        self._tree.bind("<KP_Enter>", self._on_edit_selected)
         self._tree.bind("<<TreeviewSelect>>", self._on_select)
         # Hover bindings for the per-row tooltip explaining why a row is
         # flagged. Motion fires often (every pixel) but the handler is
@@ -1555,10 +1602,19 @@ class SubtitleEditor(tk.Toplevel):
         col  = self._tree.identify_column(event.x)
         if not item or col not in ("#4", "#5"):
             return
-        idx      = int(item)
-        field    = "text_src" if col == "#4" else "text_tgt"
+        self._open_cell_editor(int(item), "text_src" if col == "#4" else "text_tgt")
+
+    def _on_edit_selected(self, _event=None):
+        """Enter on the selected row: edit its translation (keyboard path)."""
+        selected = self._tree.selection() or (self._tree.focus(),)
+        if selected and selected[0]:
+            self._open_cell_editor(int(selected[0]), "text_tgt")
+        return "break"
+
+    def _open_cell_editor(self, idx: int, field: str):
         current  = self.segments[idx].get(field, self.segments[idx].get("text", ""))
-        col_name = self._s("editor_col_orig") if col == "#4" else self._s("editor_col_trans")
+        col_name = (self._s("editor_col_orig") if field == "text_src"
+                    else self._s("editor_col_trans"))
 
         win = tk.Toplevel(self)
         win.title(self._s("editor_edit_title"))
@@ -1845,6 +1901,9 @@ class App(_SetupMixin, _WidgetsMixin, _BuildMixin, _SettingsMixin, _EnginesMixin
         # automatic migration from the old legacy JSON).
         self._use_diarization = tk.BooleanVar(value=False)
         self._hf_token_var    = tk.StringVar(value=load_hf_token())
+        # The stored token: leaving the field saves only a changed value.
+        self._hf_token_saved  = self._hf_token_var.get().strip()
+        self._hf_saved_after  = None
         # Hotwords: comma-separated list of brand/proper nouns/jargon to bias
         # Whisper decoding. Always visible (no gate). See videotranslator.hotwords.
         self._hotwords_var    = tk.StringVar(
@@ -2117,6 +2176,8 @@ class App(_SetupMixin, _WidgetsMixin, _BuildMixin, _SettingsMixin, _EnginesMixin
             return
         self._running = False
         self._progress.stop()
+        self._set_stop_enabled(False)
+        _job_cancel.reset()
         self._btn.configure(state="normal", text=self._s("btn_start"))
         self._btn_download.configure(state="normal", text=self._s("btn_download"))
         if success:
@@ -2139,8 +2200,20 @@ class App(_SetupMixin, _WidgetsMixin, _BuildMixin, _SettingsMixin, _EnginesMixin
                 return
         self._begin_close()
 
+    def _log_app_closing(self) -> None:
+        """Last log line of the session; a running job is stopped and said so."""
+        with contextlib.suppress(Exception):
+            if self._running:
+                self._log_line("app", self._s("log_app_closed_job"), level="warn")
+                # The worker thread dies with the process: stop its tools now.
+                _job_cancel.request_cancel()
+            else:
+                self._log_line("app", self._s("log_app_closed"))
+
     def _begin_close(self) -> None:
         """Stop native player resources before destroying their Tk host window."""
+        # Before _destroying: the log line still reaches the panel and the file.
+        self._log_app_closing()
         self._destroying = True
         self._theme.close()
         # Never wait here: the preview worker may be in a network read. It stops

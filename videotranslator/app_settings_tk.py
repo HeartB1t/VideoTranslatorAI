@@ -382,6 +382,8 @@ class SettingsMixin:
             self._url_text.delete("1.0", "end")
             self._url_text.insert("1.0", self._s("url_placeholder"))
             self._url_text.configure(fg=_g.FG2)
+            self._fit_url_placeholder()
+        self._refresh_url_note()
         self._btn_add.configure(text=self._s("btn_add"))
         self._btn_remove.configure(text=self._s("btn_remove"))
         self._btn_clear.configure(text=self._s("btn_clear"))
@@ -395,6 +397,8 @@ class SettingsMixin:
             self._btn_extract_audio.configure(text=self._s("btn_extract_audio"))
         if not self._running:
             self._btn.configure(text=self._s("btn_start"))
+        for btn in (self._btn_stop, self._btn_stop_url):
+            btn.configure(text=self._s("btn_stop_job"))
         self._lbl_section_subtitles.configure(text=self._s("section_subtitles"))
         self._chk_subs_only.configure(text=self._s("opt_subs_only"))
         self._chk_no_subs.configure(text=self._s("opt_no_subs"))

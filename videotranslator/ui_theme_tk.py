@@ -60,6 +60,7 @@ GLOBAL_ALIASES: dict[str, str] = {
     "BTN": "BTN", "PILL": "BTN",
     "ACC": "ACC", "ACC_HOVER": "ACC_HOVER", "ACC_SOFT": "ACC_SOFT", "ACC_FG": "ACC_FG",
     "OK": "OK", "GRN": "OK", "WARN": "WARN", "ACC2": "WARN", "ERR": "ERR", "RED": "ERR",
+    "DANGER": "DANGER", "DANGER_HOVER": "DANGER_HOVER", "DANGER_FG": "DANGER_FG",
 }
 
 # Classic Tk options that carry a colour.

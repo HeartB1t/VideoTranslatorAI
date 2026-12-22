@@ -5,12 +5,15 @@ calls its callback at once, so these tests need no display, no Tk event
 loop and no ML stack.
 """
 
+import contextlib
+import io
 import os
 import types
 import unittest
 from unittest import mock
 
 import video_translator_gui as legacy
+from videotranslator import job_cancel
 from videotranslator.jobs import JobOutput, TranslationJobConfig
 from videotranslator.player_settings import PlayerSettings
 from videotranslator.quality_flags import FLAG_TRANSLATION_FALLBACK
@@ -21,7 +24,7 @@ UNAVAILABLE = "msg_translation_unavailable"
 
 
 class _InlineThread:
-    def __init__(self, target, daemon=None):
+    def __init__(self, target, daemon=None, **_kw):
         self._target = target
 
     def start(self):
@@ -42,6 +45,7 @@ def _fake_app():
         _running=False,
         _btn=mock.Mock(),
         _btn_download=mock.Mock(),
+        _btn_extract_audio=mock.Mock(),
         _progress=mock.Mock(),
         _log=mock.Mock(),
         _log_write=mock.Mock(),
@@ -51,7 +55,12 @@ def _fake_app():
         _on_done=mock.Mock(),
         _on_job_outputs=mock.Mock(),
         _open_editor=mock.Mock(),
+        _url_rejected=[],
+        _log_url_rejected=mock.Mock(),
         _cleanup_editor_tempfile=mock.Mock(),
+        _job_started=mock.Mock(),
+        _set_stop_enabled=mock.Mock(),
+        _on_job_stopped=mock.Mock(),
     )
     app.after = lambda _delay, callback, *args: callback(*args)
     return app
@@ -59,6 +68,8 @@ def _fake_app():
 
 class _WorkerTestCase(unittest.TestCase):
     def setUp(self):
+        job_cancel.reset()
+        self.addCleanup(job_cancel.reset)
         self.app = _fake_app()
         patcher = mock.patch.object(legacy.threading, "Thread", _InlineThread)
         patcher.start()
@@ -242,6 +253,308 @@ class EditorPhaseTwoTests(_WorkerTestCase):
                 legacy.App._run_with_segments(self.app, "/videos/clip.mp4", [], "/downloads/yt.mp4")
                 self.app._on_done.assert_called_once_with(False, key)
                 self.app._cleanup_editor_tempfile.assert_called_with("/downloads/yt.mp4")
+
+
+class StopButtonWorkerTests(_WorkerTestCase):
+    """The Stop button: the worker gives up cleanly and says so."""
+
+    def _stop_on_call(self, call_number, outcome=None):
+        """A translate_video fake that presses Stop during call ``call_number``."""
+        calls = []
+
+        def translate(**kwargs):
+            calls.append(kwargs["video_in"])
+            if len(calls) == call_number:
+                job_cancel.request_cancel()
+                raise outcome or job_cancel.JobCancelled()
+            return {"video": f"/out/{len(calls)}.mp4", "segments": []}
+        return translate, calls
+
+    def test_batch_stop_keeps_finished_files_and_skips_the_rest(self):
+        translate, calls = self._stop_on_call(2)
+        with mock.patch.object(legacy, "translate_video", side_effect=translate):
+            legacy.App._run_batch(self.app, ["/v/a.mp4", "/v/b.mp4", "/v/c.mp4"])
+        self.assertEqual(calls, ["/v/a.mp4", "/v/b.mp4"])
+        self.app._job_started.assert_called_once()
+        self.app._on_job_stopped.assert_called_once()
+        self.app._on_done.assert_not_called()
+        outputs = self.app._on_job_outputs.call_args.args[0]
+        self.assertEqual([o.video_path for o in outputs], ["/out/1.mp4"])
+
+    def test_a_tool_killed_by_the_stop_is_not_reported_as_an_error(self):
+        translate, _calls = self._stop_on_call(1, RuntimeError("ffmpeg failed (exit -15)"))
+        with mock.patch.object(legacy, "translate_video", side_effect=translate):
+            legacy.App._run_batch(self.app, ["/v/a.mp4"])
+        self.app._on_job_stopped.assert_called_once()
+        self.app._on_done.assert_not_called()
+        logged = "".join(str(c.args) for c in self.app._log_write.call_args_list)
+        self.assertNotIn("ffmpeg failed", logged)
+
+    def test_audio_extraction_can_be_stopped(self):
+        from videotranslator import audio_extract
+        app = self.app
+        app.__dict__.update(
+            _ollama_setup_in_flight=False, _player_release_pending=False,
+            _block_if_live_active=lambda: False, _absorb_pasted_paths=lambda: None,
+            _batch_files=["/v/a.mp4", "/v/b.mp4"], _get_urls=lambda: [],
+            _current_audio_format_key=lambda: "wav",
+            _instrumental_var=types.SimpleNamespace(get=lambda: False),
+            _output_dir_var=types.SimpleNamespace(get=lambda: "/out"),
+            _on_extract_done=mock.Mock())
+        calls = []
+
+        def extract(src, *_a, **_kw):
+            calls.append(src)
+            job_cancel.request_cancel()
+            raise job_cancel.JobCancelled()
+        with mock.patch.object(audio_extract, "extract_music", side_effect=extract):
+            legacy.App._extract_audio(app)
+        self.assertEqual(calls, ["/v/a.mp4"])
+        app._job_started.assert_called_once()
+        app._on_job_stopped.assert_called_once()
+        app._on_extract_done.assert_not_called()
+
+    def test_url_stop_during_download_removes_the_download_folder(self):
+        folders = []
+
+        def download(_url, out_dir):
+            folders.append(out_dir)
+            with open(os.path.join(out_dir, "video.mp4.part"), "wb") as fh:
+                fh.write(b"half")
+            job_cancel.request_cancel()
+            job_cancel.raise_if_cancelled()
+
+        with mock.patch.object(legacy, "download_youtube", side_effect=download), \
+                mock.patch.object(legacy, "translate_video") as translate:
+            legacy.App._dispatch_download(
+                self.app, ["https://example.invalid/a", "https://example.invalid/b"])
+        translate.assert_not_called()
+        self.assertEqual(len(folders), 1)
+        self.assertFalse(os.path.exists(folders[0]))
+        self.app._on_job_stopped.assert_called_once()
+        self.app._on_done.assert_not_called()
+
+    def test_url_stop_during_translation_removes_the_download(self):
+        seen = []
+
+        def download(_url, out_dir):
+            path = os.path.join(out_dir, "video.mp4")
+            with open(path, "wb") as fh:
+                fh.write(b"video")
+            return path
+
+        def translate(**kwargs):
+            seen.append(kwargs["video_in"])
+            job_cancel.request_cancel()
+            raise job_cancel.JobCancelled()
+
+        with mock.patch.object(legacy, "download_youtube", side_effect=download), \
+                mock.patch.object(legacy, "translate_video", side_effect=translate):
+            legacy.App._dispatch_download(self.app, ["https://example.invalid/a"])
+        self.assertEqual(len(seen), 1)
+        self.assertFalse(os.path.exists(seen[0]))
+        self.app._on_job_stopped.assert_called_once()
+
+    def test_editor_phase_one_stop_opens_no_editor(self):
+        def translate(**_kwargs):
+            job_cancel.request_cancel()           # pressed as phase 1 ends
+            return {"segments": [{"text_tgt": "x"}]}
+        with mock.patch.object(legacy, "translate_video", side_effect=translate):
+            legacy.App._start_with_editor(self.app, "/v/a.mp4", "/tmp/yt_a.mp4")
+        self.app._open_editor.assert_not_called()
+        self.app._cleanup_editor_tempfile.assert_called_once_with("/tmp/yt_a.mp4")
+        self.app._on_job_stopped.assert_called_once()
+        self.app._on_done.assert_not_called()
+
+    def test_editor_phase_one_after_a_download_keeps_the_stop_request(self):
+        with mock.patch.object(legacy, "translate_video", return_value={"segments": []}):
+            legacy.App._start_with_editor(self.app, "/v/a.mp4", "/tmp/yt_a.mp4")
+        self.app._job_started.assert_not_called()
+        self.app._set_stop_enabled.assert_called_with(True)
+
+    def test_editor_phase_two_stop(self):
+        with mock.patch.object(legacy, "translate_video",
+                               side_effect=job_cancel.JobCancelled()):
+            legacy.App._run_with_segments(self.app, "/v/a.mp4", [], "/tmp/yt_a.mp4")
+        self.app._on_job_stopped.assert_called_once()
+        self.app._on_done.assert_not_called()
+        self.app._cleanup_editor_tempfile.assert_called_with("/tmp/yt_a.mp4")
+
+
+class StopButtonStateTests(unittest.TestCase):
+    def setUp(self):
+        job_cancel.reset()
+        self.addCleanup(job_cancel.reset)
+        self.app = types.SimpleNamespace(
+            _running=True, _destroying=False,
+            _btn=mock.Mock(), _btn_download=mock.Mock(), _btn_extract_audio=mock.Mock(), _progress=mock.Mock(),
+            _btn_stop=mock.Mock(), _btn_stop_url=mock.Mock(),
+            _log_line=mock.Mock(),
+            _s=lambda key: legacy.UI_STRINGS["en"][key],
+        )
+        self.app._set_stop_enabled = lambda enabled: legacy.App._set_stop_enabled(
+            self.app, enabled)
+
+    def test_stop_requests_the_cancel_once_and_disables_the_buttons(self):
+        legacy.App._stop_job(self.app)
+        legacy.App._stop_job(self.app)               # a second click does nothing
+        self.assertTrue(job_cancel.is_cancel_requested())
+        self.app._btn_stop.configure.assert_called_once_with(state="disabled")
+        self.app._btn_stop_url.configure.assert_called_once_with(state="disabled")
+        self.app._log_line.assert_called_once_with(
+            "app", "Stopping the job...", level="warn")
+
+    def test_stop_without_a_job_does_nothing(self):
+        self.app._running = False
+        legacy.App._stop_job(self.app)
+        self.assertFalse(job_cancel.is_cancel_requested())
+        self.app._log_line.assert_not_called()
+
+    def test_job_stopped_restores_the_idle_state(self):
+        job_cancel.request_cancel()
+        legacy.App._on_job_stopped(self.app)
+        self.assertFalse(self.app._running)
+        self.assertFalse(job_cancel.is_cancel_requested())
+        self.app._progress.stop.assert_called_once()
+        self.app._btn.configure.assert_called_with(
+            state="normal", text=legacy.UI_STRINGS["en"]["btn_start"])
+        self.app._btn_stop.configure.assert_called_with(state="disabled")
+        self.app._log_line.assert_called_once_with(
+            "app", legacy.UI_STRINGS["en"]["log_job_stopped"], level="warn")
+
+    def test_job_started_clears_an_old_request_and_enables_the_buttons(self):
+        job_cancel.request_cancel()
+        legacy.App._job_started(self.app)
+        self.assertFalse(job_cancel.is_cancel_requested())
+        self.app._btn_stop.configure.assert_called_with(state="normal")
+
+
+class HfTokenPersistTests(unittest.TestCase):
+    TOKEN = "hf_abcdefghijklmnopqrstuvwxyz123456"
+
+    def _app(self, value, saved=""):
+        app = types.SimpleNamespace(
+            _hf_token_var=types.SimpleNamespace(get=lambda: value),
+            _hf_token_saved=saved, _hf_saved_after=None,
+            _lbl_hf_saved=mock.Mock(),
+            _log_line=mock.Mock(),
+            _s=lambda key: legacy.UI_STRINGS["en"][key],
+            after=mock.Mock(return_value="after#1"), after_cancel=mock.Mock(),
+        )
+        app._clear_hf_saved_label = lambda: None
+        return app
+
+    def _persist(self, app, mode="keyring"):
+        with mock.patch.object(legacy, "save_hf_token", return_value=mode) as save:
+            legacy.App._persist_hf_token(app)
+        return save
+
+    def _everything_shown(self, app):
+        texts = [str(c) for c in app._log_line.call_args_list]
+        texts += [str(c) for c in app._lbl_hf_saved.configure.call_args_list]
+        return "\n".join(texts)
+
+    def test_a_new_token_is_saved_with_a_confirmation_that_hides_it(self):
+        app = self._app(f"  {self.TOKEN}  ")
+        save = self._persist(app)
+        save.assert_called_once_with(self.TOKEN)
+        app._log_line.assert_called_once_with(
+            "app", legacy.UI_STRINGS["en"]["msg_hf_token_saved"], level="info")
+        app._lbl_hf_saved.configure.assert_called_with(
+            text=legacy.UI_STRINGS["en"]["msg_hf_token_saved"])
+        self.assertNotIn(self.TOKEN, self._everything_shown(app))
+        self.assertNotIn(self.TOKEN[:8], self._everything_shown(app))
+
+    def test_empty_field_saves_nothing(self):
+        app = self._app("   ")
+        with mock.patch.object(legacy, "delete_hf_token") as delete:
+            self._persist(app).assert_not_called()
+        delete.assert_not_called()                   # nothing was stored
+        app._log_line.assert_not_called()
+
+    def test_an_emptied_field_removes_the_stored_token_and_says_so(self):
+        for removed, key, left in ((True, "msg_hf_token_removed", ""),
+                                   (False, "msg_hf_token_not_removed", self.TOKEN)):
+            with self.subTest(removed=removed):
+                app = self._app("", saved=self.TOKEN)
+                with mock.patch.object(legacy, "delete_hf_token", return_value=removed) as delete:
+                    self._persist(app).assert_not_called()
+                delete.assert_called_once_with()
+                app._lbl_hf_saved.configure.assert_called_with(
+                    text=legacy.UI_STRINGS["en"][key])
+                self.assertEqual(app._hf_token_saved, left)      # a failure is tried again
+
+    def test_leaving_the_whole_window_saves_and_removes_nothing(self):
+        event = types.SimpleNamespace(type=legacy.tk.EventType.FocusOut)
+        for value, in_app, expected in ((self.TOKEN, False, 0), (self.TOKEN, True, 1)):
+            with self.subTest(in_app=in_app):
+                app = self._app(value)
+                app.focus_get = lambda found=in_app: mock.Mock() if found else None
+                app._window_lost_focus = lambda a=app: legacy.App._window_lost_focus(a)
+                with mock.patch.object(legacy, "save_hf_token", return_value="keyring") as save:
+                    legacy.App._persist_hf_token(app, event)
+                self.assertEqual(save.call_count, expected)
+
+    def test_a_config_that_cannot_be_written_keeps_the_token_for_the_session(self):
+        app = self._app(self.TOKEN)
+        with mock.patch.object(legacy, "_save_secret_token",
+                               side_effect=OSError(28, "No space left on device")), \
+                mock.patch.object(legacy, "_keyring_available", return_value=None), \
+                contextlib.redirect_stdout(io.StringIO()) as out:
+            legacy.App._persist_hf_token(app)
+            legacy.App._persist_hf_token(app)        # not repeated at every focus loss
+        app._log_line.assert_called_once_with(
+            "app", legacy.UI_STRINGS["en"]["msg_secret_session_only"], level="warn")
+        self.assertNotIn(self.TOKEN, out.getvalue())
+
+    def test_unchanged_token_is_not_saved_again(self):
+        app = self._app(self.TOKEN, saved=self.TOKEN)
+        self._persist(app).assert_not_called()
+
+    def test_session_only_storage_warns(self):
+        app = self._app(self.TOKEN)
+        self._persist(app, mode="session")
+        app._log_line.assert_called_once_with(
+            "app", legacy.UI_STRINGS["en"]["msg_secret_session_only"], level="warn")
+
+
+class PastedPathsInUrlFieldTests(unittest.TestCase):
+    def test_paths_go_to_the_input_list_and_urls_stay(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            clip = os.path.join(tmp, "clip one.mp4")
+            with open(clip, "wb") as fh:
+                fh.write(b"v")
+            missing = os.path.join(tmp, "gone.mp4")
+            field = mock.Mock()
+            field.get.return_value = f'"{clip}"\nhttps://youtu.be/x\n{missing}\n'
+            app = types.SimpleNamespace(
+                _url_placeholder_active=False, _destroying=False, _url_text=field,
+                _batch_files=[], _batch_listbox=mock.Mock(),
+                _log_line=mock.Mock(), _log_event=mock.Mock(),
+                _sync_player_playlist=mock.Mock(), _url_rejected=[],
+                _refresh_url_note=mock.Mock(),
+                _s=lambda key: legacy.UI_STRINGS["en"][key],
+            )
+            app._log_url_rejected = lambda items: legacy.App._log_url_rejected(app, items)
+            legacy.App._absorb_pasted_paths(app)
+        self.assertEqual(app._batch_files, [clip])
+        app._batch_listbox.insert.assert_called_once_with("end", "clip one.mp4")
+        field.insert.assert_called_once_with("1.0", f"https://youtu.be/x\n{missing}")
+        lines = [c.args[1] for c in app._log_line.call_args_list]
+        self.assertIn(f"Not found, skipped: {missing}", lines)
+        self.assertIn("Added 1 file(s) from the pasted paths.", lines)
+        app._sync_player_playlist.assert_called_once()
+
+    def test_urls_only_leave_the_field_alone(self):
+        field = mock.Mock()
+        field.get.return_value = "https://youtu.be/x\n"
+        app = types.SimpleNamespace(_url_placeholder_active=False, _destroying=False,
+                                    _url_text=field, _url_rejected=[],
+                                    _log_url_rejected=mock.Mock(),
+                                    _refresh_url_note=mock.Mock())
+        legacy.App._absorb_pasted_paths(app)
+        field.delete.assert_not_called()
 
 
 def _player_settings(*, autoload, keep_original=True):

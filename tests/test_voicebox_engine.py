@@ -153,6 +153,22 @@ class GenerateTests(unittest.TestCase):
             existing = [os.path.exists(f) for f in files] if files else None
         return files, existing, logs
 
+    def test_a_stop_ends_between_sentences_and_removes_the_profiles(self):
+        from videotranslator import job_cancel
+        self.addCleanup(job_cancel.reset)
+        fake = _FakeVoicebox()
+        generate, calls = vb.VoiceboxClient.generate, []
+
+        def stop_after_one(client, *args, **kwargs):
+            calls.append(1)
+            job_cancel.request_cancel()
+            return generate(client, *args, **kwargs)
+        with mock.patch.object(vb.VoiceboxClient, "generate", stop_after_one), \
+                self.assertRaises(job_cancel.JobCancelled):
+            self._run(fake)
+        self.assertEqual(len(calls), 1)
+        self.assertTrue(fake.deleted)
+
     def test_clones_generates_and_cleans_up(self):
         fake = _FakeVoicebox()
         files, existing, _ = self._run(fake)
