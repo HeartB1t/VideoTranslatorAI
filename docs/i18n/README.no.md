@@ -189,6 +189,9 @@ Trinn for trinn, ingen kommandolinje nødvendig. Testet på en ren Windows 11-PC
 
 ```bash
 # Python 3.11 til 3.13 kreves (PyTorch har ennå ingen pakker for 3.14): på en distribusjon der python3 er 3.14, bruk python3.13 i kommandoene nedenfor
+# Systempakker: ffmpeg for lyd og video, git og en C++-kompilator for Lip Sync, zstd for Ollama, rubberband-cli (valgfritt) for bedre endring av stemmens tempo
+sudo apt install python3-pip python3-tk python3-dev ffmpeg git build-essential zstd rubberband-cli  # Fedora: python3-pip python3-tkinter python3-devel ffmpeg-free git gcc-c++ zstd rubberband; Arch: python-pip tk ffmpeg git base-devel zstd rubberband; macOS: brew install ffmpeg git rubberband
+
 # Klone repoen
 git clone https://github.com/HeartB1t/VideoTranslatorAI.git
 cd VideoTranslatorAI
@@ -217,7 +220,7 @@ videotranslatorai --preflight
 
 > For å starte fra kildekoden må Python, Tkinter og pip allerede være installert. Automatisk installasjon av avhengigheter skjer i det grafiske grensesnittet; CLI melder fra om hvilke som mangler.
 
-> Ved første oppstart oppdager GUI eventuelle manglende pakker (faster-whisper, Demucs, Edge-TTS, etc.) og installerer dem automatisk, og strømmer utdataene til loggvinduet. ffmpeg installeres også automatisk via `apt-get` / `dnf` / `pacman` (Linux) eller lastet ned fra GitHub (Windows). Startes den med en Python som PyTorch ikke støtter, starter appen seg selv på nytt med en støttet Python funnet på PC-en.
+> Ved første oppstart oppdager GUI eventuelle manglende pakker (faster-whisper, Demucs, Edge-TTS, etc.) og installerer dem automatisk, og strømmer utdataene til loggvinduet. ffmpeg installeres også automatisk via `apt-get` / `dnf` / `pacman` / `zypper` (Linux) eller lastet ned fra GitHub (Windows). Startes den med en Python som PyTorch ikke støtter, starter appen seg selv på nytt med en støttet Python funnet på PC-en.
 
 > Overskriften viser et **Spiller**-merke. Når libmpv eller python-mpv mangler, sier den venstre ruten hva som mangler og tilbyr **Installer spiller**: på Linux bruker den pakkebehandlingen gjennom pkexec (deretter `sudo -n`) og viser den manuelle kommandoen når ingen av dem fungerer; på Windows spør den før nedlasting av libmpv for gjeldende bruker (ca. 32 MB).
 
@@ -257,38 +260,28 @@ Kjør `setup_windows.bat` (høyreklikk → **Kjør som administrator**) og velg 
 
 | Modus | Admin kreves | Omfang |
 |------|----------------|-------|
-| **[1] Full avinstallering - ett klikk** | ✅ | Fjerner app-mappen, skrivebordssnarveien og oppføringene i Start-menyen, ffmpeg fra maskinen PATH, hver brukers HF-modellbuffer (Whisper/XTTS) og config (`HF token`), og alle Python AI-pakker installert av installasjonsprogrammet. På slutten spør den også (opt-in) om de skal avinstallere **Python 3.11** og **Git for Windows** i stillhet via deres registerstrenger for stille avinstallering. Når Python 3.11 avinstalleres, fjernes også pakkene som pip installerte for den i mappen til gjeldende bruker (`%APPDATA%\Python\Python311`), med mindre en annen Python 3.11 fortsatt er installert. |
-| **[2] Kun nåværende bruker** | ❌ | Fjerner bare kjørende brukers VTAI-konfigurasjon, HF/XTTS-buffer og eldre installasjon per bruker. **Gjør installasjonen for hele systemet intakt** slik at andre Windows-kontoer på PC-en kan fortsette å bruke appen. |
-| **[3] Egendefinert - granulert** | ✅ for systemelementer, ❌ for brukerelementer | Y/N-spørsmål for hver kategori: appmappe, snarvei, systemets PATH, eldre installasjoner per bruker, brukerkonfigurasjoner og hurtigbuffere, deretter grupper av Python-pakker (TTS, PyTorch, Whisper+ctranslate2, Demucs, Wav2Lip-avhengigheter, pyannote og verktøy for behandlingskjeden) og til slutt valgfri fjerning av Python 3.11 og Git. |
+| **[1] Full avinstallering - ett klikk** | ✅ | Fjerner app-mappen, snarveiene, appens ffmpeg fra PATH og appens Python-pakker; hos hver bruker fjernes også konfigurasjon, logger, kjøretidsmiljøer, midlertidige filer og modeller. Det spørres separat om pip-bufferen, **Python 3.11** (med alle pakker), **Git for Windows** og **Ollama** (med modellene). |
+| **[2] Kun nåværende bruker** | ❌ | Fjerner det som tilhører gjeldende bruker: konfigurasjon, logger, lagrede nøkler, kjøretidsmiljøer, midlertidige filer, modeller og den gamle installasjonen per bruker. Det spørres om appens pakker i brukerens egen Python-mappe. **Lar systeminstallasjonen være urørt** for de andre Windows-kontoene. |
+| **[3] Egendefinert - granulert** | ✅ | Spør Y/N for hvert punkt: app-mappe, snarveier, PATH, gamle installasjoner per bruker, konfigurasjon, modeller, lagrede nøkler, hver gruppe Python-pakker, pip-buffer, Python 3.11, Git og Ollama. |
 
-Hver modus fjerner også det programmet lagrer for brukeren: konfigurasjon og daglige logger (`%APPDATA%\VideoTranslatorAI`), programdata med kjøretidene for spiller, JavaScript og Wav2Lip (`%LOCALAPPDATA%\VideoTranslatorAI`), midlertidige filer fra sanntid (`%TEMP%\VideoTranslatorAI`), MarianMT-modellene og de lagrede nøklene (HF-token, ElevenLabs) fra Windows Legitimasjonsbehandling. Nøkler lagres per Windows-konto: hver konto fjerner sine egne med `[2]`.
+Bare modellene til denne appen slettes (Whisper, MarianMT, XTTS v2, Demucs, pyannote, Wav2Lip), også når en variabel som `HF_HOME` eller `TORCH_HOME` har flyttet dem; modellene til andre programmer blir værende. Konfigurasjon og logger ligger i `%APPDATA%\VideoTranslatorAI`, kjøretidsmiljøene i `%LOCALAPPDATA%\VideoTranslatorAI`. Lagrede nøkler (HF-token, ElevenLabs) ligger i Windows Legitimasjonsbehandling, atskilt for hver konto: hver konto fjerner sine egne med `[2]`.
 
-**Aldri fjernet automatisk:** Visual Studio C++ Build Tools (hvis de finnes fra eldre kjøringer) og Microsoft Visual C++-kjøretidsmiljøet, som andre programmer deler. Bruk *Apper og funksjoner* i Windows-innstillinger for å fjerne dem manuelt hvis ønskelig. Oppsettsloggen `%USERPROFILE%\VideoTranslatorAI-setup.log` beholdes med hensikt.
+**Blir værende:** videoene og undertekstene dine, og det andre programmer deler: `numpy`, `requests`, `tqdm` og pakkene pip la til for de fjernede, Microsoft Visual C++-kjøretidsmiljøet og Visual Studio Build Tools. Oppsettsloggen `%USERPROFILE%\VideoTranslatorAI-setup.log` beholdes med hensikt.
 
 ### Linux / macOS
 
-Ingen dedikert avinstalleringsprogram - fjern manuelt:
+`uninstall_linux.sh` viser med størrelser hva appen har installert eller lastet ned, og spør før hver gruppe. Skriptet bruker aldri sudo.
 
 ```bash
-# Python-pakker installert av GUIs autoinstallasjonsprogram
-pip uninstall -y faster-whisper demucs soundfile edge-tts deep-translator pydub \
-    yt-dlp pyloudnorm sentencepiece sacremoses pyannote.audio torchcodec \
-    coqui-tts transformers torch torchaudio torchvision new-basicsr basicsr facexlib dlib ctranslate2 mpv
-
-# Brukerdata og modellcacher
-rm -rf ~/.cache/huggingface/hub/models--*whisper*
-rm -rf ~/.cache/huggingface/hub/models--*XTTS* ~/.cache/huggingface/hub/models--*coqui*
-rm -rf ~/.cache/huggingface/hub/models--*pyannote*
-rm -rf ~/.local/share/tts ~/.local/share/wav2lip ~/.cache/wav2lip
-rm -rf ~/.config/videotranslatorai          # config (temaer, panelrekkefølge, innstillinger)
-rm -rf ~/.local/share/fonts/VideoTranslatorAI   # skrifttyper for skins
-rm -rf ~/.cache/huggingface/hub/models--Helsinki-NLP--opus-mt*   # MarianMT-oversettelsesmodeller
-rm -rf ~/.local/share/VideoTranslatorAI                          # programdata (JavaScript-kjøretid for yt-dlp)
-rm -rf "${TMPDIR:-/tmp}/VideoTranslatorAI"                       # midlertidige filer fra sanntid
-# lagrede nøkler (HF-token, ElevenLabs)
-python3 -c "import keyring; [keyring.delete_password('VideoTranslatorAI', u) for u in ('hf_token', 'elevenlabs_api_key') if keyring.get_password('VideoTranslatorAI', u)]"
-rm -f  ~/.videotranslatorai_config.json     # eldre konfigurasjon av versjoner <= 1.9, hvis den finnes
+cd VideoTranslatorAI
+bash uninstall_linux.sh --dry-run          # viser bare listen
+bash uninstall_linux.sh                    # spør før hver gruppe
+bash uninstall_linux.sh --python ~/venv    # hvis appen kjører med en annen Python eller i et virtuelt miljø
 ```
+
+Gruppene er: lagrede nøkler, innstillinger og logger, modellene til denne appen, JavaScript-kjøretiden med skrifter og midlertidige filer, Ollama hvis appen installerte det (modellene er et eget spørsmål), og Python-pakkene. `--yes` svarer ja på alt unntatt modellene til Ollama. Mapper som er flyttet av variabler som `HF_HOME` eller `XDG_CACHE_HOME` er med; symbolske lenker følges ikke.
+
+**Blir værende:** videoene, undertekstene og utdatamappen din, modellene til andre programmer, `numpy`, `requests`, `tqdm` og pakkene pip la til for de fjernede. For systempakker som ffmpeg og libmpv viser skriptet kommandoen du kan kjøre. Slett programmappen til slutt.
 
 ## Bruk
 

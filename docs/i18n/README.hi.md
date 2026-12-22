@@ -189,6 +189,9 @@ python video_translator_gui.py video.mp4 --extract-audio --instrumental --audio-
 
 ```bash
 # Python 3.11 से 3.13 चाहिए (PyTorch के पास अभी 3.14 के लिए पैकेज नहीं हैं): जिस डिस्ट्रीब्यूशन में python3 3.14 है, वहां नीचे के कमांड में python3.13 इस्तेमाल करें
+# सिस्टम पैकेज: ऑडियो और वीडियो के लिए ffmpeg, Lip Sync के लिए git और C++ कंपाइलर, Ollama के लिए zstd, आवाज़ की गति बेहतर ढंग से बदलने के लिए rubberband-cli (वैकल्पिक)
+sudo apt install python3-pip python3-tk python3-dev ffmpeg git build-essential zstd rubberband-cli  # Fedora: python3-pip python3-tkinter python3-devel ffmpeg-free git gcc-c++ zstd rubberband; Arch: python-pip tk ffmpeg git base-devel zstd rubberband; macOS: brew install ffmpeg git rubberband
+
 # रेपो को क्लोन करें
 git clone https://github.com/HeartB1t/VideoTranslatorAI.git
 cd VideoTranslatorAI
@@ -217,7 +220,7 @@ videotranslatorai --preflight
 
 > स्रोत कोड से चलाने के लिए Python, Tkinter और pip पहले से इंस्टॉल होने चाहिए। निर्भरताओं का स्वचालित इंस्टॉलेशन GUI में होता है; CLI अनुपलब्ध निर्भरताओं की सूचना देता है।
 
-> पहले लॉन्च पर GUI किसी भी लापता पैकेज (faster-whisper, Demucs, Edge-TTS, आदि) का पता लगाता है और आउटपुट को लॉग विंडो पर स्ट्रीम करते हुए, उन्हें स्वचालित रूप से इंस्टॉल करता है। ffmpeg `apt-get` / `dnf` / `pacman` (Linux) के माध्यम से भी स्वचालित रूप से इंस्टॉल किया जाता है या GitHub (Windows) से डाउनलोड किया जाता है। अगर ऐप ऐसे Python से शुरू हो जिसे PyTorch समर्थित नहीं करता, तो ऐप PC पर मिले समर्थित Python से अपने आप फिर से शुरू हो जाता है।
+> पहले लॉन्च पर GUI किसी भी लापता पैकेज (faster-whisper, Demucs, Edge-TTS, आदि) का पता लगाता है और आउटपुट को लॉग विंडो पर स्ट्रीम करते हुए, उन्हें स्वचालित रूप से इंस्टॉल करता है। ffmpeg `apt-get` / `dnf` / `pacman` / `zypper` (Linux) के माध्यम से भी स्वचालित रूप से इंस्टॉल किया जाता है या GitHub (Windows) से डाउनलोड किया जाता है। अगर ऐप ऐसे Python से शुरू हो जिसे PyTorch समर्थित नहीं करता, तो ऐप PC पर मिले समर्थित Python से अपने आप फिर से शुरू हो जाता है।
 
 > हेडर एक **खिलाड़ी** बैज दिखाता है। जब libmpv या Python-mpv गायब होता है, तो बायां फलक बताता है कि क्या गायब है और **प्लेयर इंस्टॉल करें** प्रदान करता है: लिनक्स पर यह pkexec (तब `sudo -n`) के माध्यम से पैकेज मैनेजर का उपयोग करता है और जब दोनों में से कोई भी काम नहीं करता है तो मैन्युअल कमांड दिखाता है; विंडोज़ पर यह वर्तमान उपयोगकर्ता (लगभग 32 एमबी) के लिए libmpv डाउनलोड करने से पहले पूछता है।
 
@@ -257,38 +260,28 @@ pip install --break-system-packages -r requirements.txt
 
 | मोड | एडमिन की आवश्यकता है | दायरा |
 |------|----------------|-------|
-| **[1] पूर्ण अनइंस्टॉल - एक क्लिक** | ✅ | ऐप फ़ोल्डर, डेस्कटॉप शॉर्टकट और स्टार्ट मेनू एंट्रीज़, मशीन PATH से ffmpeg, प्रत्येक उपयोगकर्ता का HF मॉडल कैश (Whisper/XTTS) और कॉन्फिग (`HF token`), और इंस्टॉलर द्वारा इंस्टॉल किए गए सभी Python AI पैकेज को हटा देता है। अंत में यह यह भी पूछता है (ऑप्ट-इन) कि क्या **Python 3.11** और **Git for Windows** को उनकी रजिस्ट्री शांत-अनइंस्टॉल स्ट्रिंग्स के माध्यम से चुपचाप अनइंस्टॉल किया जाए। Python 3.11 को अनइंस्टॉल करने पर pip द्वारा उसके लिए वर्तमान उपयोगकर्ता के फ़ोल्डर (`%APPDATA%\Python\Python311`) में इंस्टॉल किए गए पैकेज भी हट जाते हैं, जब तक कोई दूसरा Python 3.11 इंस्टॉल न रहे। |
-| **[2] केवल वर्तमान उपयोगकर्ता** | ❌ | केवल चल रहे उपयोगकर्ता के VTAI कॉन्फ़िगरेशन, HF/XTTS कैश और लीगेसी प्रति-उपयोगकर्ता इंस्टॉल को हटाता है। **सिस्टम-व्यापी इंस्टॉलेशन को बरकरार रखता है** ताकि पीसी पर अन्य विंडोज खाते ऐप का उपयोग जारी रख सकें। |
-| **[3] कस्टम - दानेदार** | ✅ सिस्टम आइटम के लिए, ❌ उपयोगकर्ता आइटम के लिए | प्रत्येक श्रेणी के लिए Y/N प्रॉम्प्ट: ऐप फ़ोल्डर, शॉर्टकट, मशीन PATH, प्रति-उपयोगकर्ता लीगेसी इंस्टॉल, प्रति-उपयोगकर्ता कॉन्फ़िगरेशन/कैश, फिर समूहीकृत Python पैकेज (TTS, PyTorch स्टैक, Whisper+ctranslate2, Demucs, Wav2Lip deps, piannote, पाइपलाइन उपयोगिताएँ), और अंत में वैकल्पिक Python 3.11 और Git। |
+| **[1] पूर्ण अनइंस्टॉल - एक क्लिक** | ✅ | ऐप फ़ोल्डर, शॉर्टकट, PATH से ऐप का ffmpeg और ऐप के Python पैकेज हटाता है; हर उपयोगकर्ता का कॉन्फ़िगरेशन, लॉग, रनटाइम, अस्थायी फ़ाइलें और मॉडल भी हटाता है। pip कैश, **Python 3.11** (उसके सभी पैकेज सहित), **Git for Windows** और **Ollama** (उसके मॉडल सहित) के बारे में अलग से पूछता है। |
+| **[2] केवल वर्तमान उपयोगकर्ता** | ❌ | वर्तमान उपयोगकर्ता की चीज़ें हटाता है: कॉन्फ़िगरेशन, लॉग, सहेजी गई कुंजियाँ, रनटाइम, अस्थायी फ़ाइलें, मॉडल और पुराना प्रति-उपयोगकर्ता इंस्टॉल। उपयोगकर्ता के अपने Python फ़ोल्डर में मौजूद ऐप के पैकेज के बारे में पूछता है। दूसरे Windows खातों के लिए **सिस्टम-व्यापी इंस्टॉलेशन को बरकरार रखता है**। |
+| **[3] कस्टम - दानेदार** | ✅ | हर चीज़ के लिए Y/N पूछता है: ऐप फ़ोल्डर, शॉर्टकट, PATH, पुराने प्रति-उपयोगकर्ता इंस्टॉल, कॉन्फ़िगरेशन, मॉडल, सहेजी गई कुंजियाँ, Python पैकेज का हर समूह, pip कैश, Python 3.11, Git और Ollama। |
 
-हर मोड वह भी हटाता है जो प्रोग्राम उपयोगकर्ता के लिए रखता है: कॉन्फ़िगरेशन और रोज़ाना लॉग (`%APPDATA%\VideoTranslatorAI`), प्लेयर, JavaScript और Wav2Lip रनटाइम सहित प्रोग्राम डेटा (`%LOCALAPPDATA%\VideoTranslatorAI`), रीयल-टाइम की अस्थायी फ़ाइलें (`%TEMP%\VideoTranslatorAI`), MarianMT मॉडल, और Windows क्रेडेंशियल मैनेजर से सहेजी गई कुंजियाँ (HF टोकन, ElevenLabs)। कुंजियाँ हर Windows खाते की अलग होती हैं: हर खाता `[2]` से अपनी कुंजियाँ हटाता है।
+केवल इस ऐप के मॉडल हटाए जाते हैं (Whisper, MarianMT, XTTS v2, Demucs, pyannote, Wav2Lip), भले ही `HF_HOME` या `TORCH_HOME` जैसे किसी वेरिएबल ने उनकी जगह बदल दी हो; दूसरे प्रोग्रामों के मॉडल बने रहते हैं। कॉन्फ़िगरेशन और लॉग `%APPDATA%\VideoTranslatorAI` में हैं, रनटाइम `%LOCALAPPDATA%\VideoTranslatorAI` में। सहेजी गई कुंजियाँ (HF टोकन, ElevenLabs) Windows क्रेडेंशियल मैनेजर में हर खाते के लिए अलग रहती हैं: हर खाता `[2]` से अपनी कुंजियाँ हटाता है।
 
-**स्वचालित रूप से कभी नहीं हटाया गया:** विज़ुअल स्टूडियो सी++ बिल्ड टूल्स (यदि पुराने रन से मौजूद हैं) और Microsoft Visual C++ रनटाइम, जिसे अन्य प्रोग्राम भी साझा करते हैं। यदि चाहें तो उन्हें मैन्युअल रूप से हटाने के लिए विंडोज़ सेटिंग्स में *ऐप्स और फीचर्स* का उपयोग करें। सेटअप लॉग `%USERPROFILE%\VideoTranslatorAI-setup.log` जानबूझकर रखा जाता है।
+**अपनी जगह रहता है:** आपके वीडियो और सबटाइटल, और वह सब जो दूसरे प्रोग्राम भी इस्तेमाल करते हैं: `numpy`, `requests`, `tqdm` और हटाए गए पैकेज के लिए pip द्वारा जोड़े गए पैकेज, Microsoft Visual C++ रनटाइम और Visual Studio Build Tools। सेटअप लॉग `%USERPROFILE%\VideoTranslatorAI-setup.log` जानबूझकर रखा जाता है।
 
 ### लिनक्स/मैकओएस
 
-कोई समर्पित अनइंस्टॉलर नहीं - मैन्युअल रूप से हटाएं:
+`uninstall_linux.sh` दिखाता है कि ऐप ने क्या इंस्टॉल या डाउनलोड किया है और उसका आकार कितना है, और हर समूह से पहले पूछता है। यह कभी sudo का उपयोग नहीं करता।
 
 ```bash
-# जीयूआई के ऑटो-इंस्टॉलर द्वारा Python पैकेज स्थापित किए गए
-pip uninstall -y faster-whisper demucs soundfile edge-tts deep-translator pydub \
-    yt-dlp pyloudnorm sentencepiece sacremoses pyannote.audio torchcodec \
-    coqui-tts transformers torch torchaudio torchvision new-basicsr basicsr facexlib dlib ctranslate2 mpv
-
-# उपयोगकर्ता डेटा और मॉडल कैश
-rm -rf ~/.cache/huggingface/hub/models--*whisper*
-rm -rf ~/.cache/huggingface/hub/models--*XTTS* ~/.cache/huggingface/hub/models--*coqui*
-rm -rf ~/.cache/huggingface/hub/models--*pyannote*
-rm -rf ~/.local/share/tts ~/.local/share/wav2lip ~/.cache/wav2lip
-rm -rf ~/.config/videotranslatorai          # कॉन्फिग (थीम, पैनल ऑर्डर, सेटिंग्स)
-rm -rf ~/.local/share/fonts/VideoTranslatorAI   # स्किन के फ़ॉन्ट
-rm -rf ~/.cache/huggingface/hub/models--Helsinki-NLP--opus-mt*   # MarianMT अनुवाद मॉडल
-rm -rf ~/.local/share/VideoTranslatorAI                          # प्रोग्राम डेटा (yt-dlp के लिए JavaScript रनटाइम)
-rm -rf "${TMPDIR:-/tmp}/VideoTranslatorAI"                       # रीयल-टाइम की अस्थायी फ़ाइलें
-# सहेजी गई कुंजियाँ (HF टोकन, ElevenLabs)
-python3 -c "import keyring; [keyring.delete_password('VideoTranslatorAI', u) for u in ('hf_token', 'elevenlabs_api_key') if keyring.get_password('VideoTranslatorAI', u)]"
-rm -f  ~/.videotranslatorai_config.json     # संस्करणों का लीगेसी कॉन्फिगरेशन <= 1.9, यदि मौजूद है
+cd VideoTranslatorAI
+bash uninstall_linux.sh --dry-run          # केवल सूची दिखाता है
+bash uninstall_linux.sh                    # हर समूह से पहले पूछता है
+bash uninstall_linux.sh --python ~/venv    # जब ऐप किसी दूसरे Python या वर्चुअल एनवायरनमेंट में चलता हो
 ```
+
+समूह ये हैं: सहेजी गई कुंजियाँ, सेटिंग्स और लॉग, इस ऐप के मॉडल, फ़ॉन्ट और अस्थायी फ़ाइलों सहित JavaScript रनटाइम, ऐप द्वारा इंस्टॉल किया गया Ollama (उसके मॉडल के लिए अलग प्रश्न है) और Python पैकेज। `--yes` Ollama के मॉडल को छोड़कर हर प्रश्न का उत्तर हाँ देता है। `HF_HOME` या `XDG_CACHE_HOME` जैसे वेरिएबल से बदले गए फ़ोल्डर भी शामिल हैं; सिंबॉलिक लिंक का अनुसरण नहीं किया जाता।
+
+**अपनी जगह रहता है:** आपके वीडियो, सबटाइटल और आउटपुट फ़ोल्डर, दूसरे प्रोग्रामों के मॉडल, `numpy`, `requests`, `tqdm` और हटाए गए पैकेज के लिए pip द्वारा जोड़े गए पैकेज। ffmpeg और libmpv जैसे सिस्टम पैकेज के लिए यह चलाने वाला कमांड दिखाता है। प्रोग्राम का फ़ोल्डर सबसे अंत में हटाएँ।
 
 ## उपयोग
 

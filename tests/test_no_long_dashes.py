@@ -8,7 +8,7 @@ LONG_DASHES = ("\u2014", "\u2013")
 
 
 def _checked_files():
-    files = [ROOT / name for name in ("video_translator_gui.py", "setup_windows.bat", "README.md",
+    files = [ROOT / name for name in ("video_translator_gui.py", "setup_windows.bat", "uninstall_linux.sh", "README.md",
                                       "pyproject.toml", ".gitignore")]
     files += sorted((ROOT / "videotranslator").glob("*.py"))
     files += sorted((ROOT / "tests").glob("*.py"))

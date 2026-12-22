@@ -189,6 +189,9 @@ python video_translator_gui.py video.mp4 --extract-audio --instrumental --audio-
 
 ```bash
 # Python 3.11 から 3.13 が必要です（PyTorch にはまだ 3.14 用パッケージがありません）: python3 が 3.14 のディストリビューションでは、以下のコマンドで python3.13 を使ってください
+# システムパッケージ：ffmpeg は音声と動画用、git と C++ コンパイラは Lip Sync 用、zstd は Ollama 用、rubberband-cli（任意）は話速をより自然に変えるため
+sudo apt install python3-pip python3-tk python3-dev ffmpeg git build-essential zstd rubberband-cli  # Fedora: python3-pip python3-tkinter python3-devel ffmpeg-free git gcc-c++ zstd rubberband; Arch: python-pip tk ffmpeg git base-devel zstd rubberband; macOS: brew install ffmpeg git rubberband
+
 # リポジトリのクローンを作成する
 git clone https://github.com/HeartB1t/VideoTranslatorAI.git
 cd VideoTranslatorAI
@@ -217,7 +220,7 @@ videotranslatorai --preflight
 
 > ソースコードから起動する場合は、Python、Tkinter、pip がインストールされている必要があります。依存関係の自動インストールは GUI で行われ、CLI は不足している依存関係を報告します。
 
-> 最初の起動時に、GUI は不足しているパッケージ (faster-whisper、Demucs、Edge-TTS など) を検出し、それらを自動的にインストールし、出力をログ ウィンドウにストリーミングします。 ffmpeg は、`apt-get` / `dnf` / `pacman` (Linux) 経由で自動的にインストールされるか、GitHub (Windows) からダウンロードされます。PyTorch が対応していない Python で起動された場合、アプリは PC 上で見つかった対応版 Python で自動的に再起動します。
+> 最初の起動時に、GUI は不足しているパッケージ (faster-whisper、Demucs、Edge-TTS など) を検出し、それらを自動的にインストールし、出力をログ ウィンドウにストリーミングします。 ffmpeg は、`apt-get` / `dnf` / `pacman` / `zypper` (Linux) 経由で自動的にインストールされるか、GitHub (Windows) からダウンロードされます。PyTorch が対応していない Python で起動された場合、アプリは PC 上で見つかった対応版 Python で自動的に再起動します。
 
 > ヘッダーには **プレイヤー** バッジが表示されます。 libmpv または python-mpv が見つからない場合、左側のペインに何が足りないのかが表示され、**プレイヤーのインストール** が表示されます。Linux では、pkexec (その後は `sudo -n`) を介してパッケージ マネージャーが使用され、どちらも機能しない場合は手動コマンドが表示されます。 Windows では、現在のユーザーの libmpv (約 32 MB) をダウンロードする前に質問されます。
 
@@ -257,38 +260,28 @@ pip install --break-system-packages -r requirements.txt
 
 | モード | 管理者が必要です | 範囲 |
 |------|----------------|-------|
-| **[1] 完全なアンインストール - ワンクリック** | ✅ | アプリ フォルダー、デスクトップ ショートカットとスタート メニューの項目、マシン PATH からの ffmpeg、すべてのユーザーの HF モデル キャッシュ (Whisper/XTTS) と構成 (`HF token`)、およびインストーラーによってインストールされたすべての Python AI パッケージを削除します。最後に、レジストリの Quiet-uninstall 文字列を介して **Python 3.11** と **Git for Windows** をサイレント アンインストールするかどうかも尋ねられます (オプトイン)。Python 3.11 をアンインストールすると、pip が現在のユーザーのフォルダー (`%APPDATA%\Python\Python311`) にインストールしたパッケージも削除されます。ただし、別の Python 3.11 が残っている場合は削除されません。 |
-| **[2] 現在のユーザーのみ** | ❌ | 実行中のユーザーの VTAI 構成、HF/XTTS キャッシュ、および従来のユーザーごとのインストールのみを削除します。 **システム全体のインストールはそのまま残る**ため、PC 上の他の Windows アカウントはアプリを使い続けることができます。 |
-| **[3] カスタム - 詳細** | ✅ システム項目の場合、 ❌ ユーザー項目の場合 | カテゴリごとに Y/N プロンプト: アプリ フォルダー、ショートカット、マシン PATH、ユーザーごとのレガシー インストール、ユーザーごとの構成/キャッシュ、次にグループ化された Python パッケージ (TTS、PyTorch スタック、Whisper+ctranslate2、Demucs、Wav2Lip deps、pyannote、パイプライン ユーティリティ)、最後にオプションの Python 3.11 と Git。 |
+| **[1] 完全なアンインストール - ワンクリック** | ✅ | アプリのフォルダー、ショートカット、PATH にあるアプリの ffmpeg、アプリの Python パッケージを削除し、すべてのユーザーの設定、ログ、ランタイム、一時ファイル、モデルも削除します。pip のキャッシュ、**Python 3.11**（すべてのパッケージを含む）、**Git for Windows**、**Ollama**（モデルを含む）については個別に確認します。 |
+| **[2] 現在のユーザーのみ** | ❌ | 現在のユーザーのものだけを削除します：設定、ログ、保存されたキー、ランタイム、一時ファイル、モデル、以前のユーザー別インストール。ユーザー自身の Python フォルダーにあるアプリのパッケージについては確認します。他の Windows アカウントのために**システム全体のインストールはそのまま残します**。 |
+| **[3] カスタム - 詳細** | ✅ | 項目ごとに Y/N で確認します：アプリのフォルダー、ショートカット、PATH、以前のユーザー別インストール、設定、モデル、保存されたキー、Python パッケージの各グループ、pip のキャッシュ、Python 3.11、Git、Ollama。 |
 
-どのモードでも、プログラムがユーザーのために保存しているものも削除します：設定と日ごとのログ（`%APPDATA%\VideoTranslatorAI`）、プレーヤー・JavaScript・Wav2Lip のランタイムを含むプログラムデータ（`%LOCALAPPDATA%\VideoTranslatorAI`）、リアルタイム機能の一時ファイル（`%TEMP%\VideoTranslatorAI`）、MarianMT モデル、そして Windows 資格情報マネージャーに保存されたキー（HF トークン、ElevenLabs）。キーは Windows アカウントごとに保存されるため、各アカウントは `[2]` で自分のキーを削除します。
+削除されるのはこのアプリのモデル（Whisper、MarianMT、XTTS v2、Demucs、pyannote、Wav2Lip）だけで、`HF_HOME` や `TORCH_HOME` などの変数で場所が変わっていても対象になります。他のプログラムのモデルは残ります。設定とログは `%APPDATA%\VideoTranslatorAI`、ランタイムは `%LOCALAPPDATA%\VideoTranslatorAI` にあります。保存されたキー（HF トークン、ElevenLabs）は Windows 資格情報マネージャーにアカウントごとに保存されるため、各アカウントが `[2]` で自分のキーを削除します。
 
-**自動的に削除されることはありません:** Visual Studio C++ ビルド ツール (古い実行で存在する場合)、および他のプログラムと共有される Microsoft Visual C++ ランタイム。必要であれば、Windows 設定の *アプリと機能* から手動で削除してください。セットアップ ログ `%USERPROFILE%\VideoTranslatorAI-setup.log` は意図的に残されます。
+**残るもの：** あなたの動画と字幕、および他のプログラムと共有するもの：`numpy`、`requests`、`tqdm`、削除されたパッケージのために pip が追加したパッケージ、Microsoft Visual C++ ランタイム、Visual Studio Build Tools。セットアップ ログ `%USERPROFILE%\VideoTranslatorAI-setup.log` は意図的に残されます。
 
 ### Linux / macOS
 
-専用のアンインストーラーはありません - 手動で削除します。
+`uninstall_linux.sh` は、アプリがインストールまたはダウンロードしたものをサイズ付きで一覧表示し、グループごとに確認します。sudo は一切使いません。
 
 ```bash
-# GUI の自動インストーラーによってインストールされた Python パッケージ
-pip uninstall -y faster-whisper demucs soundfile edge-tts deep-translator pydub \
-    yt-dlp pyloudnorm sentencepiece sacremoses pyannote.audio torchcodec \
-    coqui-tts transformers torch torchaudio torchvision new-basicsr basicsr facexlib dlib ctranslate2 mpv
-
-# ユーザーデータとモデルのキャッシュ
-rm -rf ~/.cache/huggingface/hub/models--*whisper*
-rm -rf ~/.cache/huggingface/hub/models--*XTTS* ~/.cache/huggingface/hub/models--*coqui*
-rm -rf ~/.cache/huggingface/hub/models--*pyannote*
-rm -rf ~/.local/share/tts ~/.local/share/wav2lip ~/.cache/wav2lip
-rm -rf ~/.config/videotranslatorai          # config (テーマ、パネルの順序、設定)
-rm -rf ~/.local/share/fonts/VideoTranslatorAI   # スキン用フォント
-rm -rf ~/.cache/huggingface/hub/models--Helsinki-NLP--opus-mt*   # MarianMT 翻訳モデル
-rm -rf ~/.local/share/VideoTranslatorAI                          # プログラムデータ（yt-dlp 用 JavaScript ランタイム）
-rm -rf "${TMPDIR:-/tmp}/VideoTranslatorAI"                       # リアルタイム機能の一時ファイル
-# 保存したキー（HF トークン、ElevenLabs）
-python3 -c "import keyring; [keyring.delete_password('VideoTranslatorAI', u) for u in ('hf_token', 'elevenlabs_api_key') if keyring.get_password('VideoTranslatorAI', u)]"
-rm -f  ~/.videotranslatorai_config.json     # バージョン 1.9 以下のレガシー構成 (存在する場合)
+cd VideoTranslatorAI
+bash uninstall_linux.sh --dry-run          # 一覧を表示するだけ
+bash uninstall_linux.sh                    # グループごとに確認
+bash uninstall_linux.sh --python ~/venv    # アプリが別の Python や仮想環境で動いている場合
 ```
+
+グループは、保存されたキー、設定とログ、このアプリのモデル、JavaScript ランタイムとフォントと一時ファイル、アプリがインストールした Ollama（モデルは別の質問）、Python パッケージです。`--yes` は Ollama のモデル以外のすべてに「はい」と答えます。`HF_HOME` や `XDG_CACHE_HOME` などの変数で移動したフォルダーも対象です。シンボリックリンクはたどりません。
+
+**残るもの：** あなたの動画、字幕、出力フォルダー、他のプログラムのモデル、`numpy`、`requests`、`tqdm`、削除されたパッケージのために pip が追加したパッケージ。ffmpeg や libmpv などのシステムパッケージについては、実行するコマンドを表示します。プログラムのフォルダーは最後に削除してください。
 
 ## 使用法
 

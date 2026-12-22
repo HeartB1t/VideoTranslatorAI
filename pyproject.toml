@@ -70,6 +70,8 @@ wav2lip = [
   # facexlib and new-basicsr bring OpenCV without a ceiling; version 5 has no
   # cv2.CascadeClassifier.
   "opencv-python<5",
+  "librosa",
+  "tqdm",
 ]
 player = [
   "mpv>=1.0.6,<2",

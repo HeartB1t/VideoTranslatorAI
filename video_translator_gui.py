@@ -293,6 +293,10 @@ REQUIRED_PACKAGES = {
     # explicitly ensures check_dependencies reports it immediately if the
     # install is broken.
     "requests":       "requests",
+    # The dubbed track is written with soundfile and normalized with pyloudnorm.
+    # No other required package brings them: soundfile came only with coqui-tts.
+    "soundfile":      "soundfile",
+    "pyloudnorm":     "pyloudnorm",
 }
 if sys.version_info >= (3, 13):
     REQUIRED_PACKAGES["audioop"] = "audioop-lts"
@@ -871,11 +875,12 @@ def _install_wav2lip_base_stack() -> None:
 
 
 def _install_wav2lip_face_stack_linux() -> None:
-    """Install dlib + new-basicsr + facexlib on Linux with a cmake pre-check.
+    """Install dlib + new-basicsr + facexlib on Linux with a compiler pre-check.
 
-    dlib has no official PyPI wheels for Linux; pip must compile from source
-    via cmake + libboost. We pre-check for cmake and emit an actionable error
-    instead of letting pip dump a long traceback.
+    dlib has no official PyPI wheels for Linux; pip must compile from source.
+    pip fetches cmake by itself (a build requirement of dlib),
+    the C++ compiler must be there: we pre-check it and emit an actionable
+    error instead of letting pip dump a long traceback.
 
     `new-basicsr` is a maintained fork of the abandoned `basicsr` 1.4.2 - it
     ships a pre-built wheel and installs as the same `basicsr` module, which
@@ -905,10 +910,10 @@ def _install_wav2lip_face_stack_linux() -> None:
     except ImportError:
         pass
 
-    if not shutil.which("cmake"):
+    if not any(shutil.which(compiler) for compiler in ("c++", "g++", "clang++")):
         print(
-            "     ! dlib not installed: cmake is required to build dlib from source.\n"
-            "       Install it with:  sudo apt install cmake build-essential libboost-all-dev\n"
+            "     ! dlib not installed: a C++ compiler is required to build dlib from source.\n"
+            "       Install it with:  sudo apt install build-essential python3-dev\n"
             "       Then rerun this tool - Wav2Lip lipsync will be retried automatically.",
             flush=True,
         )
@@ -923,7 +928,7 @@ def _install_wav2lip_face_stack_linux() -> None:
     if res.returncode != 0:
         print(
             "     ! dlib build failed. Ensure a C++ toolchain is present:\n"
-            "       sudo apt install build-essential cmake libboost-all-dev\n"
+            "       sudo apt install build-essential python3-dev cmake\n"
             "       Lipsync will be unavailable until dlib installs cleanly.",
             flush=True,
         )

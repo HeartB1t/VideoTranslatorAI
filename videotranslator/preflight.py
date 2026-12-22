@@ -85,6 +85,8 @@ def default_required_packages(
         "yt_dlp": "yt-dlp",
         "torchcodec": "torchcodec",
         "requests": "requests",
+        "soundfile": "soundfile",
+        "pyloudnorm": "pyloudnorm",
     }
     if _version_tuple(version_info) >= (3, 13):
         packages["audioop"] = "audioop-lts"

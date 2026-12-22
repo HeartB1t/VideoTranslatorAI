@@ -189,6 +189,9 @@ Stap voor stap, geen opdrachtregel nodig. Getest op een schone Windows 11-pc.
 
 ```bash
 # Python 3.11 tot 3.13 vereist (PyTorch heeft nog geen pakketten voor 3.14): op een distributie waar python3 3.14 is, gebruik python3.13 in de opdrachten hieronder
+# Systeempakketten: ffmpeg voor audio en video, git en een C++-compiler voor Lip Sync, zstd voor Ollama, rubberband-cli (optioneel) om de spreeksnelheid beter aan te passen
+sudo apt install python3-pip python3-tk python3-dev ffmpeg git build-essential zstd rubberband-cli  # Fedora: python3-pip python3-tkinter python3-devel ffmpeg-free git gcc-c++ zstd rubberband; Arch: python-pip tk ffmpeg git base-devel zstd rubberband; macOS: brew install ffmpeg git rubberband
+
 # Kloon de opslagplaats
 git clone https://github.com/HeartB1t/VideoTranslatorAI.git
 cd VideoTranslatorAI
@@ -217,7 +220,7 @@ videotranslatorai --preflight
 
 > Om vanuit de broncode te starten, moeten Python, Tkinter en pip al geïnstalleerd zijn. De GUI installeert ontbrekende afhankelijkheden automatisch; de CLI meldt welke ontbreken.
 
-> Bij de eerste keer opstarten detecteert de GUI ontbrekende pakketten (faster-whisper, Demucs, Edge-TTS, enz.) en installeert deze automatisch, waarbij de uitvoer naar het logvenster wordt gestreamd. ffmpeg wordt ook automatisch geïnstalleerd via `apt-get` / `dnf` / `pacman` (Linux) of gedownload van GitHub (Windows). Gestart met een Python die PyTorch niet ondersteunt, herstart de app vanzelf met een ondersteunde Python die op de pc is gevonden.
+> Bij de eerste keer opstarten detecteert de GUI ontbrekende pakketten (faster-whisper, Demucs, Edge-TTS, enz.) en installeert deze automatisch, waarbij de uitvoer naar het logvenster wordt gestreamd. ffmpeg wordt ook automatisch geïnstalleerd via `apt-get` / `dnf` / `pacman` / `zypper` (Linux) of gedownload van GitHub (Windows). Gestart met een Python die PyTorch niet ondersteunt, herstart de app vanzelf met een ondersteunde Python die op de pc is gevonden.
 
 > In de koptekst staat een **Speler**-badge. Als libmpv of python-mpv ontbreekt, geeft het linkerdeelvenster aan wat er ontbreekt en wordt **Installeer speler** aangeboden: op Linux gebruikt het de pakketbeheerder via pkexec (vervolgens `sudo -n`) en wordt het handmatige commando weergegeven als geen van beide werkt; op Windows wordt gevraagd voordat libmpv voor de huidige gebruiker wordt gedownload (ongeveer 32 MB).
 
@@ -257,38 +260,28 @@ Voer `setup_windows.bat` uit (klik met de rechtermuisknop → **Als administrato
 
 | Modus | Beheerder vereist | Reikwijdte |
 |------|----------------|-------|
-| **[1] Volledige verwijdering - één klik** | ✅ | Verwijdert de app-map, de bureaubladsnelkoppeling en de items in het Startmenu, ffmpeg uit machine-PATH, de HF-modelcache van elke gebruiker (Whisper/XTTS) en configuratie (`HF token`) en alle Python AI-pakketten die door het installatieprogramma zijn geïnstalleerd. Aan het einde wordt ook gevraagd (opt-in) of **Python 3.11** en **Git for Windows** stilzwijgend moeten worden verwijderd via de stille verwijderingsreeksen in het register. Bij het verwijderen van Python 3.11 worden ook de pakketten verwijderd die pip ervoor in de map van de huidige gebruiker installeerde (`%APPDATA%\Python\Python311`), tenzij er nog een andere Python 3.11 is geïnstalleerd. |
-| **[2] Alleen huidige gebruiker** | ❌ | Verwijdert alleen de VTAI-configuratie, de HF/XTTS-cache en de verouderde installatie per gebruiker van de huidige gebruiker. **Laat de systeembrede installatie intact** zodat andere Windows-accounts op de pc de app kunnen blijven gebruiken. |
-| **[3] Aangepast - gedetailleerd** | ✅ voor systeemitems, ❌ voor gebruikersitems | J/N-prompt voor elke categorie: app-map, snelkoppeling, machine-PATH, verouderde installaties per gebruiker, configuraties/caches per gebruiker, vervolgens gegroepeerde Python-pakketten (TTS, PyTorch-stack, Whisper+ctranslate2, Demucs, Wav2Lip deps, pyannote, pijplijnhulpprogramma's) en ten slotte optionele Python 3.11 en Git. |
+| **[1] Volledige verwijdering - één klik** | ✅ | Verwijdert de app-map, de snelkoppelingen, de ffmpeg van de app uit PATH en de Python-pakketten van de app; bij elke gebruiker ook configuratie, logboeken, runtimes, tijdelijke bestanden en modellen. Er wordt apart gevraagd naar de pip-cache, **Python 3.11** (met alle pakketten), **Git for Windows** en **Ollama** (met de modellen). |
+| **[2] Alleen huidige gebruiker** | ❌ | Verwijdert wat van de huidige gebruiker is: configuratie, logboeken, opgeslagen sleutels, runtimes, tijdelijke bestanden, modellen en de oude installatie per gebruiker. Er wordt gevraagd naar de pakketten van de app in de eigen Python-map van de gebruiker. **Laat de systeembrede installatie intact** voor de andere Windows-accounts. |
+| **[3] Aangepast - gedetailleerd** | ✅ | Vraagt Y/N voor elk onderdeel: app-map, snelkoppelingen, PATH, oude installaties per gebruiker, configuratie, modellen, opgeslagen sleutels, elke groep Python-pakketten, pip-cache, Python 3.11, Git en Ollama. |
 
-Elke modus verwijdert ook wat het programma voor de gebruiker bewaart: configuratie en dagelijkse logboeken (`%APPDATA%\VideoTranslatorAI`), programmagegevens met de runtimes van speler, JavaScript en Wav2Lip (`%LOCALAPPDATA%\VideoTranslatorAI`), tijdelijke bestanden van realtime (`%TEMP%\VideoTranslatorAI`), de MarianMT-modellen en de opgeslagen sleutels (HF-token, ElevenLabs) uit Windows Referentiebeheer. Sleutels horen bij elk Windows-account: elk account verwijdert de eigen sleutels met `[2]`.
+Alleen de modellen van deze app worden gewist (Whisper, MarianMT, XTTS v2, Demucs, pyannote, Wav2Lip), ook als een variabele zoals `HF_HOME` of `TORCH_HOME` ze heeft verplaatst; modellen van andere programma's blijven staan. Configuratie en logboeken staan in `%APPDATA%\VideoTranslatorAI`, de runtimes in `%LOCALAPPDATA%\VideoTranslatorAI`. Opgeslagen sleutels (HF-token, ElevenLabs) staan in Windows Referentiebeheer, apart per account: elk account verwijdert de eigen sleutels met `[2]`.
 
-**Nooit automatisch verwijderd:** Visual Studio C++ Build Tools (indien aanwezig in oudere versies) en de Microsoft Visual C++-runtime, die door andere programma's wordt gedeeld. Gebruik *Apps en functies* in Windows-instellingen om ze desgewenst handmatig te verwijderen. Het installatielogboek `%USERPROFILE%\VideoTranslatorAI-setup.log` wordt met opzet bewaard.
+**Blijft staan:** je video's en ondertitels, en wat andere programma's ook gebruiken: `numpy`, `requests`, `tqdm` en de pakketten die pip voor de verwijderde heeft toegevoegd, de Microsoft Visual C++-runtime en de Visual Studio Build Tools. Het installatielogboek `%USERPROFILE%\VideoTranslatorAI-setup.log` wordt met opzet bewaard.
 
 ### Linux/macOS
 
-Geen speciaal verwijderprogramma - handmatig verwijderen:
+`uninstall_linux.sh` toont met de grootte erbij wat de app heeft geïnstalleerd of gedownload en vraagt bij elke groep om bevestiging. Het gebruikt nooit sudo.
 
 ```bash
-# Python-pakketten geïnstalleerd door het automatische installatieprogramma van de GUI
-pip uninstall -y faster-whisper demucs soundfile edge-tts deep-translator pydub \
-    yt-dlp pyloudnorm sentencepiece sacremoses pyannote.audio torchcodec \
-    coqui-tts transformers torch torchaudio torchvision new-basicsr basicsr facexlib dlib ctranslate2 mpv
-
-# Gebruikersgegevens en modelcaches
-rm -rf ~/.cache/huggingface/hub/models--*whisper*
-rm -rf ~/.cache/huggingface/hub/models--*XTTS* ~/.cache/huggingface/hub/models--*coqui*
-rm -rf ~/.cache/huggingface/hub/models--*pyannote*
-rm -rf ~/.local/share/tts ~/.local/share/wav2lip ~/.cache/wav2lip
-rm -rf ~/.config/videotranslatorai          # config (thema's, paneelvolgorde, instellingen)
-rm -rf ~/.local/share/fonts/VideoTranslatorAI   # lettertypen van de skins
-rm -rf ~/.cache/huggingface/hub/models--Helsinki-NLP--opus-mt*   # MarianMT-vertaalmodellen
-rm -rf ~/.local/share/VideoTranslatorAI                          # programmagegevens (JavaScript-runtime voor yt-dlp)
-rm -rf "${TMPDIR:-/tmp}/VideoTranslatorAI"                       # tijdelijke bestanden van realtime
-# opgeslagen sleutels (HF-token, ElevenLabs)
-python3 -c "import keyring; [keyring.delete_password('VideoTranslatorAI', u) for u in ('hf_token', 'elevenlabs_api_key') if keyring.get_password('VideoTranslatorAI', u)]"
-rm -f  ~/.videotranslatorai_config.json     # verouderde configuratie van versies <= 1.9, indien aanwezig
+cd VideoTranslatorAI
+bash uninstall_linux.sh --dry-run          # toont alleen de lijst
+bash uninstall_linux.sh                    # vraagt het bij elke groep
+bash uninstall_linux.sh --python ~/venv    # als de app met een andere Python of in een virtuele omgeving draait
 ```
+
+De groepen zijn: opgeslagen sleutels, instellingen en logboeken, de modellen van deze app, de JavaScript-runtime met lettertypen en tijdelijke bestanden, Ollama als de app het heeft geïnstalleerd (de modellen zijn een aparte vraag) en de Python-pakketten. `--yes` antwoordt overal ja op, behalve bij de modellen van Ollama. Mappen die door variabelen zoals `HF_HOME` of `XDG_CACHE_HOME` zijn verplaatst, tellen mee; symbolische koppelingen worden niet gevolgd.
+
+**Blijft staan:** je video's, je ondertitels en de uitvoermap, de modellen van andere programma's, `numpy`, `requests`, `tqdm` en de pakketten die pip voor de verwijderde heeft toegevoegd. Voor systeempakketten zoals ffmpeg en libmpv toont het script de opdracht. Verwijder de programmamap als laatste.
 
 ## Gebruik
 

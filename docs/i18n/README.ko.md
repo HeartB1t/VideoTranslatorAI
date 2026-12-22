@@ -189,6 +189,9 @@ python video_translator_gui.py video.mp4 --extract-audio --instrumental --audio-
 
 ```bash
 # Python 3.11에서 3.13까지 필요합니다(PyTorch에는 아직 3.14용 패키지가 없습니다): python3가 3.14인 배포판에서는 아래 명령에서 python3.13을 사용하세요
+# 시스템 패키지: ffmpeg는 오디오와 비디오용, git과 C++ 컴파일러는 Lip Sync용, zstd는 Ollama용, rubberband-cli(선택)는 음성 속도를 더 자연스럽게 바꾸는 용도
+sudo apt install python3-pip python3-tk python3-dev ffmpeg git build-essential zstd rubberband-cli  # Fedora: python3-pip python3-tkinter python3-devel ffmpeg-free git gcc-c++ zstd rubberband; Arch: python-pip tk ffmpeg git base-devel zstd rubberband; macOS: brew install ffmpeg git rubberband
+
 # 저장소 복제
 git clone https://github.com/HeartB1t/VideoTranslatorAI.git
 cd VideoTranslatorAI
@@ -217,7 +220,7 @@ videotranslatorai --preflight
 
 > 소스 코드에서 실행하려면 Python, Tkinter, pip가 이미 설치되어 있어야 합니다. 의존성 자동 설치는 GUI에서 수행되며, CLI는 누락된 의존성을 알려 줍니다.
 
-> 처음 실행 시 GUI는 누락된 패키지(faster-whisper, Demucs, Edge-TTS 등)를 감지하고 자동으로 설치하여 출력을 로그 창으로 스트리밍합니다. ffmpeg는 `apt-get` / `dnf` / `pacman`(Linux)를 통해 자동으로 설치되거나 GitHub(Windows)에서 다운로드됩니다. PyTorch가 지원하지 않는 Python으로 시작되면 앱이 PC에서 찾은 지원되는 Python으로 스스로 다시 시작합니다.
+> 처음 실행 시 GUI는 누락된 패키지(faster-whisper, Demucs, Edge-TTS 등)를 감지하고 자동으로 설치하여 출력을 로그 창으로 스트리밍합니다. ffmpeg는 `apt-get` / `dnf` / `pacman` / `zypper`(Linux)를 통해 자동으로 설치되거나 GitHub(Windows)에서 다운로드됩니다. PyTorch가 지원하지 않는 Python으로 시작되면 앱이 PC에서 찾은 지원되는 Python으로 스스로 다시 시작합니다.
 
 > 헤더에는 **플레이어** 배지가 표시됩니다. libmpv 또는 python-mpv가 누락된 경우 왼쪽 창에 누락된 항목이 표시되고 **플레이어 설치**가 제공됩니다. Linux에서는 pkexec(이후 `sudo -n`)를 통해 패키지 관리자를 사용하고 둘 다 작동하지 않으면 수동 명령을 표시합니다. Windows에서는 현재 사용자(약 32MB)에 대한 libmpv를 다운로드하기 전에 묻습니다.
 
@@ -257,38 +260,28 @@ pip install --break-system-packages -r requirements.txt
 
 | 모드 | 관리자 필요 | 범위 |
 |------|----------------|-------|
-| **[1] 전체 제거 - 한 번의 클릭** | ✅ | 앱 폴더, 데스크톱 바로가기와 시작 메뉴 항목, 시스템 PATH에서 ffmpeg, 모든 사용자의 HF 모델 캐시(Whisper/XTTS) 및 구성(`HF token`), 설치 프로그램에서 설치한 모든 Python AI 패키지를 제거합니다. 마지막에는 레지스트리 자동 제거 문자열을 통해 **Python 3.11** 및 **Git for Windows**를 자동으로 제거할지 여부도 묻습니다(선택). Python 3.11을 제거하면 pip가 현재 사용자 폴더(`%APPDATA%\Python\Python311`)에 설치한 패키지도 함께 제거됩니다. 단, 다른 Python 3.11이 남아 있으면 유지됩니다. |
-| **[2] 현재 사용자만 해당** | ❌ | 실행 중인 사용자의 VTAI 구성, HF/XTTS 캐시 및 레거시 사용자별 설치만 제거합니다. **시스템 전체 설치를 그대로 유지**하므로 PC의 다른 Windows 계정이 앱을 계속 사용할 수 있습니다. |
-| **[3] 사용자 정의 - 세분화됨** | ✅ 시스템 항목의 경우, ❌ 사용자 항목의 경우 | 각 범주에 대한 Y/N 프롬프트: 앱 폴더, 바로가기, 컴퓨터 PATH, 사용자별 레거시 설치, 사용자별 구성/캐시, 그룹화된 Python 패키지(TTS, PyTorch 스택, Whisper+ctranslate2, Demucs, Wav2Lip deps, pyannote, 파이프라인 유틸리티), 마지막으로 선택적 Python 3.11 및 Git. |
+| **[1] 전체 제거 - 한 번의 클릭** | ✅ | 앱 폴더, 바로가기, PATH에 있는 앱의 ffmpeg, 앱의 Python 패키지를 제거하고, 모든 사용자의 설정, 로그, 런타임, 임시 파일, 모델도 제거합니다. pip 캐시, **Python 3.11**(모든 패키지 포함), **Git for Windows**, **Ollama**(모델 포함)는 따로 묻습니다. |
+| **[2] 현재 사용자만 해당** | ❌ | 현재 사용자의 항목만 제거합니다: 설정, 로그, 저장된 키, 런타임, 임시 파일, 모델, 이전 방식의 사용자별 설치. 사용자 본인의 Python 폴더에 있는 앱 패키지는 먼저 묻습니다. 다른 Windows 계정을 위해 **시스템 전체 설치는 그대로 둡니다**. |
+| **[3] 사용자 정의 - 세분화됨** | ✅ | 항목마다 Y/N으로 묻습니다: 앱 폴더, 바로가기, PATH, 이전 방식의 사용자별 설치, 설정, 모델, 저장된 키, 각 Python 패키지 그룹, pip 캐시, Python 3.11, Git, Ollama. |
 
-모든 모드는 프로그램이 사용자를 위해 보관하는 항목도 삭제합니다: 설정과 일별 로그(`%APPDATA%\VideoTranslatorAI`), 플레이어·JavaScript·Wav2Lip 런타임이 포함된 프로그램 데이터(`%LOCALAPPDATA%\VideoTranslatorAI`), 실시간 기능의 임시 파일(`%TEMP%\VideoTranslatorAI`), MarianMT 모델, 그리고 Windows 자격 증명 관리자에 저장된 키(HF 토큰, ElevenLabs). 키는 Windows 계정마다 저장되므로 각 계정은 `[2]`(으)로 자신의 키를 삭제합니다.
+이 앱의 모델(Whisper, MarianMT, XTTS v2, Demucs, pyannote, Wav2Lip)만 삭제하며, `HF_HOME`이나 `TORCH_HOME` 같은 변수로 위치가 바뀌어도 찾아냅니다. 다른 프로그램의 모델은 남습니다. 설정과 로그는 `%APPDATA%\VideoTranslatorAI`, 런타임은 `%LOCALAPPDATA%\VideoTranslatorAI`에 있습니다. 저장된 키(HF 토큰, ElevenLabs)는 Windows 자격 증명 관리자에 계정별로 저장되므로 각 계정이 `[2]`로 자신의 키를 제거합니다.
 
-**자동으로 제거되지 않음:** Visual Studio C++ 빌드 도구(이전 실행에 있는 경우)와 다른 프로그램과 공유되는 Microsoft Visual C++ 런타임. 원하는 경우 Windows 설정에서 *앱 및 기능*을 사용하여 수동으로 제거하세요. 설치 로그 `%USERPROFILE%\VideoTranslatorAI-setup.log`는 의도적으로 보존됩니다.
+**그대로 남는 것:** 사용자의 동영상과 자막, 그리고 다른 프로그램과 함께 쓰는 것: `numpy`, `requests`, `tqdm`과 제거된 패키지를 위해 pip가 추가한 패키지, Microsoft Visual C++ 런타임, Visual Studio Build Tools. 설치 로그 `%USERPROFILE%\VideoTranslatorAI-setup.log`는 의도적으로 보존됩니다.
 
 ### 리눅스/맥OS
 
-전용 제거 프로그램 없음 - 수동으로 제거:
+`uninstall_linux.sh`는 앱이 설치하거나 내려받은 것을 크기와 함께 보여 주고 그룹마다 먼저 묻습니다. sudo는 절대 사용하지 않습니다.
 
 ```bash
-# GUI의 자동 설치 프로그램으로 설치된 Python 패키지
-pip uninstall -y faster-whisper demucs soundfile edge-tts deep-translator pydub \
-    yt-dlp pyloudnorm sentencepiece sacremoses pyannote.audio torchcodec \
-    coqui-tts transformers torch torchaudio torchvision new-basicsr basicsr facexlib dlib ctranslate2 mpv
-
-# 사용자 데이터 및 모델 캐시
-rm -rf ~/.cache/huggingface/hub/models--*whisper*
-rm -rf ~/.cache/huggingface/hub/models--*XTTS* ~/.cache/huggingface/hub/models--*coqui*
-rm -rf ~/.cache/huggingface/hub/models--*pyannote*
-rm -rf ~/.local/share/tts ~/.local/share/wav2lip ~/.cache/wav2lip
-rm -rf ~/.config/videotranslatorai          # 구성(테마, 패널 순서, 설정)
-rm -rf ~/.local/share/fonts/VideoTranslatorAI   # 스킨용 글꼴
-rm -rf ~/.cache/huggingface/hub/models--Helsinki-NLP--opus-mt*   # MarianMT 번역 모델
-rm -rf ~/.local/share/VideoTranslatorAI                          # 프로그램 데이터(yt-dlp용 JavaScript 런타임)
-rm -rf "${TMPDIR:-/tmp}/VideoTranslatorAI"                       # 실시간 기능의 임시 파일
-# 저장된 키(HF 토큰, ElevenLabs)
-python3 -c "import keyring; [keyring.delete_password('VideoTranslatorAI', u) for u in ('hf_token', 'elevenlabs_api_key') if keyring.get_password('VideoTranslatorAI', u)]"
-rm -f  ~/.videotranslatorai_config.json     # 버전 <= 1.9의 레거시 구성(있는 경우)
+cd VideoTranslatorAI
+bash uninstall_linux.sh --dry-run          # 목록만 표시
+bash uninstall_linux.sh                    # 그룹마다 먼저 확인
+bash uninstall_linux.sh --python ~/venv    # 앱이 다른 Python이나 가상 환경에서 실행되는 경우
 ```
+
+그룹은 저장된 키, 설정과 로그, 이 앱의 모델, 글꼴과 임시 파일을 포함한 JavaScript 런타임, 앱이 설치한 Ollama(모델은 별도 질문), Python 패키지입니다. `--yes`는 Ollama 모델을 제외한 모든 질문에 예라고 답합니다. `HF_HOME`이나 `XDG_CACHE_HOME` 같은 변수로 옮긴 폴더도 포함되며, 심볼릭 링크는 따라가지 않습니다.
+
+**그대로 남는 것:** 사용자의 동영상, 자막, 출력 폴더, 다른 프로그램의 모델, `numpy`, `requests`, `tqdm`과 제거된 패키지를 위해 pip가 추가한 패키지. ffmpeg와 libmpv 같은 시스템 패키지는 실행할 명령을 보여 줍니다. 프로그램 폴더는 마지막에 삭제하세요.
 
 ## 사용법
 

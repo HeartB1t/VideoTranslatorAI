@@ -189,6 +189,9 @@ Adım adım, komut satırına gerek yok. Temiz bir Windows 11 bilgisayarda test 
 
 ```bash
 # Python 3.11 ile 3.13 arası gerekir (PyTorch'un 3.14 için henüz paketi yok): python3'ü 3.14 olan bir dağıtımda aşağıdaki komutlarda python3.13 kullanın
+# Sistem paketleri: ses ve video için ffmpeg, Lip Sync için git ve bir C++ derleyicisi, Ollama için zstd, ses hızını daha iyi değiştirmek için rubberband-cli (isteğe bağlı)
+sudo apt install python3-pip python3-tk python3-dev ffmpeg git build-essential zstd rubberband-cli  # Fedora: python3-pip python3-tkinter python3-devel ffmpeg-free git gcc-c++ zstd rubberband; Arch: python-pip tk ffmpeg git base-devel zstd rubberband; macOS: brew install ffmpeg git rubberband
+
 # Depoyu klonla
 git clone https://github.com/HeartB1t/VideoTranslatorAI.git
 cd VideoTranslatorAI
@@ -217,7 +220,7 @@ videotranslatorai --preflight
 
 > Kaynak koddan başlatmak için Python, Tkinter ve pip önceden kurulu olmalıdır. Bağımlılıkların otomatik kurulumu grafik arayüzde çalışır; CLI eksik bağımlılıkları bildirir.
 
-> İlk başlatmada GUI, eksik paketleri (faster-whisper, Demucs, Edge-TTS, vb.) algılar ve çıktıyı günlük penceresine aktararak bunları otomatik olarak yükler. ffmpeg ayrıca `apt-get` / `dnf` / `pacman` (Linux) aracılığıyla otomatik olarak yüklenir veya GitHub'dan (Windows) indirilir. PyTorch'un desteklemediği bir Python ile başlatılırsa uygulama, bilgisayarda bulunan desteklenen bir Python ile kendiliğinden yeniden başlar.
+> İlk başlatmada GUI, eksik paketleri (faster-whisper, Demucs, Edge-TTS, vb.) algılar ve çıktıyı günlük penceresine aktararak bunları otomatik olarak yükler. ffmpeg ayrıca `apt-get` / `dnf` / `pacman` / `zypper` (Linux) aracılığıyla otomatik olarak yüklenir veya GitHub'dan (Windows) indirilir. PyTorch'un desteklemediği bir Python ile başlatılırsa uygulama, bilgisayarda bulunan desteklenen bir Python ile kendiliğinden yeniden başlar.
 
 > Başlıkta **Oyuncu** rozeti gösteriliyor. Libmpv veya python-mpv eksik olduğunda, sol bölmede neyin eksik olduğu belirtilir ve **Oynatıcıyı yükle** seçeneği sunulur: Linux'ta pkexec (sonra `sudo -n`) aracılığıyla paket yöneticisini kullanır ve ikisi de çalışmadığında manuel komutu gösterir; Windows'ta geçerli kullanıcı için libmpv'yi indirmeden önce sorar (yaklaşık 32 MB).
 
@@ -257,38 +260,28 @@ pip install --break-system-packages -r requirements.txt
 
 | Mod | Yönetici gerekli | Kapsam |
 |------|----------------|-------|
-| **[1] Tam kaldırma - tek tıklama** | ✅ | Uygulama klasörünü, Masaüstü kısayolunu ve Başlat Menüsü girişlerini, makine PATH'sinden ffmpeg'i, her kullanıcının HF model önbelleğini (Whisper/XTTS) ve yapılandırmayı (`HF token`) ve yükleyici tarafından yüklenen tüm Python AI paketlerini kaldırır. Sonunda ayrıca **Python 3.11** ve **Git for Windows**'nin kayıt defteri sessiz kaldırma dizeleri aracılığıyla sessizce kaldırılıp kaldırılmayacağını da sorar (katılmayı tercih eder). Python 3.11 kaldırıldığında pip'in onun için geçerli kullanıcının klasörüne kurduğu paketler (`%APPDATA%\Python\Python311`) de silinir; başka bir Python 3.11 kurulu kalırsa silinmez. |
-| **[2] Yalnızca mevcut kullanıcı** | ❌ | Yalnızca çalışan kullanıcının VTAI yapılandırmasını, HF/XTTS önbelleğini ve kullanıcı başına eski yüklemeyi kaldırır. **Sistem genelindeki kurulumu olduğu gibi bırakır**, böylece bilgisayardaki diğer Windows hesapları uygulamayı kullanmaya devam edebilir. |
-| **[3] Özel - ayrıntılı** | ✅ sistem öğeleri için, ❌ kullanıcı öğeleri için | Her kategori için E/H istemi: uygulama klasörü, kısayol, makine PATH'i, kullanıcı başına eski yüklemeler, kullanıcı başına yapılandırmalar/önbellekler, ardından gruplandırılmış Python paketleri (TTS, PyTorch yığını, Whisper+ctranslate2, Demucs, Wav2Lip deps, pyannote, ardışık düzen yardımcı programları) ve son olarak isteğe bağlı Python 3.11 ve Git. |
+| **[1] Tam kaldırma - tek tıklama** | ✅ | Uygulama klasörünü, kısayolları, uygulamanın ffmpeg'ini PATH'ten ve uygulamanın Python paketlerini kaldırır; her kullanıcının yapılandırmasını, günlüklerini, çalışma ortamlarını, geçici dosyalarını ve modellerini siler. pip önbelleği, **Python 3.11** (tüm paketleriyle), **Git for Windows** ve **Ollama** (modelleriyle) için ayrıca sorar. |
+| **[2] Yalnızca mevcut kullanıcı** | ❌ | Geçerli kullanıcıya ait olanları kaldırır: yapılandırma, günlükler, kayıtlı anahtarlar, çalışma ortamları, geçici dosyalar, modeller ve kullanıcı başına eski kurulum. Kullanıcının kendi Python klasöründeki uygulama paketlerini sorar. Diğer Windows hesapları için **sistem genelindeki kurulumu olduğu gibi bırakır**. |
+| **[3] Özel - ayrıntılı** | ✅ | Her öğe için Y/N sorar: uygulama klasörü, kısayollar, PATH, kullanıcı başına eski kurulumlar, yapılandırma, modeller, kayıtlı anahtarlar, her Python paket grubu, pip önbelleği, Python 3.11, Git ve Ollama. |
 
-Her mod, programın kullanıcı için sakladıklarını da kaldırır: yapılandırma ve günlük kayıtlar (`%APPDATA%\VideoTranslatorAI`), oynatıcı, JavaScript ve Wav2Lip çalışma ortamlarını içeren program verileri (`%LOCALAPPDATA%\VideoTranslatorAI`), gerçek zamanın geçici dosyaları (`%TEMP%\VideoTranslatorAI`), MarianMT modelleri ve Windows Kimlik Bilgisi Yöneticisi'nde kayıtlı anahtarlar (HF belirteci, ElevenLabs). Anahtarlar her Windows hesabına aittir: her hesap kendi anahtarlarını `[2]` ile kaldırır.
+Yalnızca bu uygulamanın modelleri silinir (Whisper, MarianMT, XTTS v2, Demucs, pyannote, Wav2Lip); `HF_HOME` veya `TORCH_HOME` gibi bir değişken onları taşımış olsa bile bulunurlar, diğer programların modelleri kalır. Yapılandırma ve günlükler `%APPDATA%\VideoTranslatorAI`, çalışma ortamları `%LOCALAPPDATA%\VideoTranslatorAI` klasöründedir. Kayıtlı anahtarlar (HF belirteci, ElevenLabs) Windows Kimlik Bilgisi Yöneticisi'nde hesap başına ayrı durur: her hesap kendininkini `[2]` ile kaldırır.
 
-**Asla otomatik olarak kaldırılmaz:** Visual Studio C++ Derleme Araçları (daha eski çalıştırmalarda mevcutsa) ve diğer programların paylaştığı Microsoft Visual C++ çalışma zamanı. İsterseniz bunları manuel olarak kaldırmak için Windows Ayarlarında *Uygulamalar ve özellikler* seçeneğini kullanın. Kurulum günlüğü `%USERPROFILE%\VideoTranslatorAI-setup.log` kasıtlı olarak saklanır.
+**Yerinde kalanlar:** videolarınız ve altyazılarınız ile diğer programların da kullandıkları: `numpy`, `requests`, `tqdm` ve pip'in kaldırılanlar için eklediği paketler, Microsoft Visual C++ çalışma zamanı ve Visual Studio Build Tools. Kurulum günlüğü `%USERPROFILE%\VideoTranslatorAI-setup.log` bilerek saklanır.
 
 ### Linux / macOS
 
-Özel bir kaldırıcı yok - manuel olarak kaldırın:
+`uninstall_linux.sh`, uygulamanın kurduğu veya indirdiği her şeyi boyutlarıyla listeler ve her gruptan önce sorar. Hiçbir zaman sudo kullanmaz.
 
 ```bash
-# GUI'nin otomatik yükleyicisi tarafından yüklenen Python paketleri
-pip uninstall -y faster-whisper demucs soundfile edge-tts deep-translator pydub \
-    yt-dlp pyloudnorm sentencepiece sacremoses pyannote.audio torchcodec \
-    coqui-tts transformers torch torchaudio torchvision new-basicsr basicsr facexlib dlib ctranslate2 mpv
-
-# Kullanıcı verileri ve model önbellekleri
-rm -rf ~/.cache/huggingface/hub/models--*whisper*
-rm -rf ~/.cache/huggingface/hub/models--*XTTS* ~/.cache/huggingface/hub/models--*coqui*
-rm -rf ~/.cache/huggingface/hub/models--*pyannote*
-rm -rf ~/.local/share/tts ~/.local/share/wav2lip ~/.cache/wav2lip
-rm -rf ~/.config/videotranslatorai          # yapılandırma (temalar, panel sırası, ayarlar)
-rm -rf ~/.local/share/fonts/VideoTranslatorAI   # görünümlerin yazı tipleri
-rm -rf ~/.cache/huggingface/hub/models--Helsinki-NLP--opus-mt*   # MarianMT çeviri modelleri
-rm -rf ~/.local/share/VideoTranslatorAI                          # program verileri (yt-dlp için JavaScript çalışma ortamı)
-rm -rf "${TMPDIR:-/tmp}/VideoTranslatorAI"                       # gerçek zamanın geçici dosyaları
-# kayıtlı anahtarlar (HF belirteci, ElevenLabs)
-python3 -c "import keyring; [keyring.delete_password('VideoTranslatorAI', u) for u in ('hf_token', 'elevenlabs_api_key') if keyring.get_password('VideoTranslatorAI', u)]"
-rm -f  ~/.videotranslatorai_config.json     # <= 1.9 sürümlerinin eski yapılandırması (varsa)
+cd VideoTranslatorAI
+bash uninstall_linux.sh --dry-run          # yalnızca listeyi gösterir
+bash uninstall_linux.sh                    # her gruptan önce sorar
+bash uninstall_linux.sh --python ~/venv    # uygulama başka bir Python'da veya sanal ortamda çalışıyorsa
 ```
+
+Gruplar şunlardır: kayıtlı anahtarlar, ayarlar ve günlükler, bu uygulamanın modelleri, yazı tipleri ve geçici dosyalarla birlikte JavaScript çalışma ortamı, uygulama kurduysa Ollama (modelleri ayrı bir sorudur) ve Python paketleri. `--yes`, Ollama modelleri dışında her şeye evet der. `HF_HOME` veya `XDG_CACHE_HOME` gibi değişkenlerle taşınan klasörler de kapsanır; sembolik bağlantılar izlenmez.
+
+**Yerinde kalanlar:** videolarınız, altyazılarınız ve çıktı klasörü, diğer programların modelleri, `numpy`, `requests`, `tqdm` ve pip'in kaldırılanlar için eklediği paketler. ffmpeg ve libmpv gibi sistem paketleri için çalıştırılacak komutu yazar. Program klasörünü en son silin.
 
 ## Kullanım
 

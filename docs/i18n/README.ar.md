@@ -189,6 +189,9 @@ python video_translator_gui.py video.mp4 --extract-audio --instrumental --audio-
 
 ```bash
 # يلزم Python من 3.11 إلى 3.13 (لا توجد بعد حزم PyTorch للإصدار 3.14): في توزيعة يكون فيها python3 هو 3.14، استخدم python3.13 في الأوامر أدناه
+# حزم النظام: ffmpeg للصوت والفيديو، وgit ومترجم C++ لميزة Lip Sync، وzstd لبرنامج Ollama، وrubberband-cli (اختياري) لتغيير سرعة الصوت بشكل أفضل
+sudo apt install python3-pip python3-tk python3-dev ffmpeg git build-essential zstd rubberband-cli  # Fedora: python3-pip python3-tkinter python3-devel ffmpeg-free git gcc-c++ zstd rubberband; Arch: python-pip tk ffmpeg git base-devel zstd rubberband; macOS: brew install ffmpeg git rubberband
+
 # استنساخ الريبو
 git clone https://github.com/HeartB1t/VideoTranslatorAI.git
 cd VideoTranslatorAI
@@ -217,7 +220,7 @@ videotranslatorai --preflight
 
 > للتشغيل من الشفرة المصدرية، يجب أن تكون Python وTkinter وpip مثبتة مسبقًا. يعمل التثبيت التلقائي للتبعيات في الواجهة الرسومية؛ أما واجهة سطر الأوامر فتبلغ عن التبعيات المفقودة.
 
-> عند التشغيل لأول مرة، تكتشف واجهة المستخدم الرسومية أي حزم مفقودة (faster-whisper، وDemucs، وEdge-TTS، وما إلى ذلك) وتقوم بتثبيتها تلقائيًا، وتدفق الإخراج إلى نافذة السجل. يتم أيضًا تثبيت ffmpeg تلقائيًا عبر `apt-get` / `dnf` / `pacman` (Linux) أو تنزيله من GitHub (Windows). إذا شُغّل التطبيق بإصدار Python لا يدعمه PyTorch، فإنه يعيد تشغيل نفسه بإصدار مدعوم موجود على الجهاز.
+> عند التشغيل لأول مرة، تكتشف واجهة المستخدم الرسومية أي حزم مفقودة (faster-whisper، وDemucs، وEdge-TTS، وما إلى ذلك) وتقوم بتثبيتها تلقائيًا، وتدفق الإخراج إلى نافذة السجل. يتم أيضًا تثبيت ffmpeg تلقائيًا عبر `apt-get` / `dnf` / `pacman` / `zypper` (Linux) أو تنزيله من GitHub (Windows). إذا شُغّل التطبيق بإصدار Python لا يدعمه PyTorch، فإنه يعيد تشغيل نفسه بإصدار مدعوم موجود على الجهاز.
 
 > يعرض الرأس شارة **لاعب**. عندما يكون libmpv أو python-mpv مفقودًا، يوضح الجزء الأيسر ما هو مفقود ويقدم **تثبيت المشغل**: في Linux، يستخدم مدير الحزم من خلال pkexec (ثم `sudo -n`) ويعرض الأمر اليدوي عندما لا يعمل أي منهما؛ على نظام التشغيل Windows، يتم سؤالك قبل تنزيل libmpv للمستخدم الحالي (حوالي 32 ميجابايت).
 
@@ -257,38 +260,28 @@ pip install --break-system-packages -r requirements.txt
 
 | الوضع | مطلوب المشرف | النطاق |
 |------|----------------|-------|
-| **[1] إلغاء التثبيت بالكامل - بنقرة واحدة** | ✅ | يزيل مجلد التطبيق، واختصار سطح المكتب، وعناصر قائمة ابدأ، وffmpeg من PATH للجهاز، وذاكرة التخزين المؤقت لنموذج HF لكل مستخدم (Whisper/XTTS) والتكوين (`HF token`)، وجميع حزم Python AI المثبتة بواسطة المثبت. في النهاية، يسأل أيضًا (الاشتراك) ما إذا كان سيتم إلغاء تثبيت **Python 3.11** و **Git for Windows** بصمت عبر سلاسل إلغاء التثبيت الهادئة في السجل الخاص بهم. عند إلغاء تثبيت Python 3.11 تُحذف أيضًا الحزم التي ثبّتها pip له في مجلد المستخدم الحالي (`%APPDATA%\Python\Python311`)، ما لم يبقَ إصدار آخر من Python 3.11 مثبتًا. |
-| **[2] المستخدم الحالي فقط** | ❌ | يزيل فقط تكوين VTAI الخاص بالمستخدم قيد التشغيل، وذاكرة التخزين المؤقت HF/XTTS، والتثبيت القديم لكل مستخدم. **يترك التثبيت على مستوى النظام سليمًا** حتى تتمكن حسابات Windows الأخرى الموجودة على جهاز الكمبيوتر من الاستمرار في استخدام التطبيق. |
-| **[3] مخصص - تفصيلي** | ✅ لعناصر النظام، ❌ لعناصر المستخدم | المطالبة Y/N لكل فئة: مجلد التطبيق، الاختصار، PATH للجهاز، عمليات التثبيت القديمة لكل مستخدم، التكوينات/ذاكرة التخزين المؤقت لكل مستخدم، ثم حزم Python المجمعة (TTS، PyTorch stack، Whisper+ctranslate2، Demucs، Wav2Lip deps، pyannote، أدوات خط الأنابيب)، وأخيرًا Python 3.11 وGit الاختياريين. |
+| **[1] إلغاء التثبيت بالكامل - بنقرة واحدة** | ✅ | يزيل مجلد التطبيق والاختصارات وffmpeg الخاص بالتطبيق من PATH وحزم Python الخاصة بالتطبيق؛ ويزيل لكل مستخدم الإعدادات والسجلات وبيئات التشغيل والملفات المؤقتة والنماذج. ويسأل على حدة عن ذاكرة pip المؤقتة و**Python 3.11** (مع كل حزمه) و**Git for Windows** و**Ollama** (مع نماذجه). |
+| **[2] المستخدم الحالي فقط** | ❌ | يزيل ما يخص المستخدم الحالي: الإعدادات والسجلات والمفاتيح المحفوظة وبيئات التشغيل والملفات المؤقتة والنماذج والتثبيت القديم الخاص بالمستخدم. ويسأل عن حزم التطبيق في مجلد Python الخاص بالمستخدم. **يترك التثبيت على مستوى النظام سليمًا** لحسابات Windows الأخرى. |
+| **[3] مخصص - تفصيلي** | ✅ | يسأل Y/N عن كل عنصر: مجلد التطبيق، الاختصارات، PATH، التثبيتات القديمة للمستخدمين، الإعدادات، النماذج، المفاتيح المحفوظة، كل مجموعة من حزم Python، ذاكرة pip المؤقتة، Python 3.11، Git وOllama. |
 
-تزيل كل الأوضاع أيضًا ما يحفظه البرنامج للمستخدم: الإعدادات والسجلات اليومية (`%APPDATA%\VideoTranslatorAI`)، وبيانات البرنامج مع بيئات تشغيل المشغّل وJavaScript وWav2Lip ‏(`%LOCALAPPDATA%\VideoTranslatorAI`)، والملفات المؤقتة للوقت الفعلي (`%TEMP%\VideoTranslatorAI`)، ونماذج MarianMT، والمفاتيح المحفوظة (رمز HF وElevenLabs) من مدير بيانات الاعتماد في Windows. المفاتيح خاصة بكل حساب Windows: يزيل كل حساب مفاتيحه عبر `[2]`.
+تُحذف نماذج هذا التطبيق فقط (Whisper وMarianMT وXTTS v2 وDemucs وpyannote وWav2Lip)، حتى إذا نقلها متغير مثل `HF_HOME` أو `TORCH_HOME`؛ وتبقى نماذج البرامج الأخرى. توجد الإعدادات والسجلات في `%APPDATA%\VideoTranslatorAI`، وبيئات التشغيل في `%LOCALAPPDATA%\VideoTranslatorAI`. أما المفاتيح المحفوظة (رمز HF وElevenLabs) فتوجد في مدير بيانات الاعتماد في Windows، منفصلة لكل حساب: يزيل كل حساب مفاتيحه عبر `[2]`.
 
-**لا تتم الإزالة تلقائيًا مطلقًا:** أدوات إنشاء Visual Studio C++ (إذا كانت موجودة من عمليات التشغيل الأقدم) ووقت تشغيل Microsoft Visual C++، الذي تشاركه برامج أخرى. استخدم *التطبيقات والميزات* في إعدادات Windows لإزالتها يدويًا إذا رغبت في ذلك. يتم الاحتفاظ بسجل الإعداد `%USERPROFILE%\VideoTranslatorAI-setup.log` عن قصد.
+**يبقى في مكانه:** مقاطع الفيديو والترجمات الخاصة بك، وما تشاركه البرامج الأخرى: `numpy` و`requests` و`tqdm` والحزم التي أضافها pip من أجل الحزم المحذوفة، وبيئة تشغيل Microsoft Visual C++ وVisual Studio Build Tools. ويُحتفظ بسجل الإعداد `%USERPROFILE%\VideoTranslatorAI-setup.log` عن قصد.
 
 ### لينكس / ماك
 
-لا يوجد برنامج إلغاء تثبيت مخصص - قم بالإزالة يدويًا:
+يعرض `uninstall_linux.sh` ما ثبّته التطبيق أو نزّله مع الأحجام، ويسأل قبل كل مجموعة. ولا يستخدم sudo أبدًا.
 
 ```bash
-# حزم Python التي تم تثبيتها بواسطة برنامج التثبيت التلقائي لواجهة المستخدم الرسومية
-pip uninstall -y faster-whisper demucs soundfile edge-tts deep-translator pydub \
-    yt-dlp pyloudnorm sentencepiece sacremoses pyannote.audio torchcodec \
-    coqui-tts transformers torch torchaudio torchvision new-basicsr basicsr facexlib dlib ctranslate2 mpv
-
-# بيانات المستخدم وذاكرة التخزين المؤقت للنموذج
-rm -rf ~/.cache/huggingface/hub/models--*whisper*
-rm -rf ~/.cache/huggingface/hub/models--*XTTS* ~/.cache/huggingface/hub/models--*coqui*
-rm -rf ~/.cache/huggingface/hub/models--*pyannote*
-rm -rf ~/.local/share/tts ~/.local/share/wav2lip ~/.cache/wav2lip
-rm -rf ~/.config/videotranslatorai          # التكوين (الموضوعات، ترتيب اللوحات، الإعدادات)
-rm -rf ~/.local/share/fonts/VideoTranslatorAI   # خطوط الأشكال المرحة
-rm -rf ~/.cache/huggingface/hub/models--Helsinki-NLP--opus-mt*   # نماذج الترجمة MarianMT
-rm -rf ~/.local/share/VideoTranslatorAI                          # بيانات البرنامج (بيئة JavaScript لـ yt-dlp)
-rm -rf "${TMPDIR:-/tmp}/VideoTranslatorAI"                       # الملفات المؤقتة للوقت الفعلي
-# المفاتيح المحفوظة (رمز HF وElevenLabs)
-python3 -c "import keyring; [keyring.delete_password('VideoTranslatorAI', u) for u in ('hf_token', 'elevenlabs_api_key') if keyring.get_password('VideoTranslatorAI', u)]"
-rm -f  ~/.videotranslatorai_config.json     # التكوين القديم للإصدارات <= 1.9، إذا كان موجودًا
+cd VideoTranslatorAI
+bash uninstall_linux.sh --dry-run          # يعرض القائمة فقط
+bash uninstall_linux.sh                    # يسأل قبل كل مجموعة
+bash uninstall_linux.sh --python ~/venv    # إذا كان التطبيق يعمل بإصدار Python آخر أو في بيئة افتراضية
 ```
+
+المجموعات هي: المفاتيح المحفوظة، الإعدادات والسجلات، نماذج هذا التطبيق، بيئة تشغيل JavaScript مع الخطوط والملفات المؤقتة، Ollama إذا كان التطبيق هو من ثبّته (نماذجه سؤال منفصل)، وحزم Python. يجيب `--yes` بنعم عن كل شيء باستثناء نماذج Ollama. وتشمل العملية المجلدات التي نقلتها متغيرات مثل `HF_HOME` أو `XDG_CACHE_HOME`؛ ولا تُتبع الروابط الرمزية.
+
+**يبقى في مكانه:** مقاطع الفيديو والترجمات ومجلد الإخراج، ونماذج البرامج الأخرى، و`numpy` و`requests` و`tqdm` والحزم التي أضافها pip من أجل الحزم المحذوفة. وبالنسبة إلى حزم النظام مثل ffmpeg وlibmpv يعرض الأمر الذي عليك تشغيله. احذف مجلد البرنامج في النهاية.
 
 ## الاستخدام
 

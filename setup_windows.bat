@@ -60,17 +60,37 @@ set "VTAI_NEW_SETUP="
 
 :: Per-user paths resolved at runtime for the CURRENT console user
 set "USER_CONFIG=%USERPROFILE%\.videotranslatorai_config.json"
-set "USER_HF_CACHE=%USERPROFILE%\.cache\huggingface"
-set "USER_XTTS_CACHE=%LOCALAPPDATA%\tts"
 set "USER_MPV_RUNTIME=%LOCALAPPDATA%\VideoTranslatorAI\mpv-runtime"
 :: Current data locations: config + daily logs (Roaming), player and JS
 :: runtimes (Local), live-mode cache and shaders (Temp).
 set "USER_APP_DATA=%APPDATA%\VideoTranslatorAI"
 set "USER_LOCAL_DATA=%LOCALAPPDATA%\VideoTranslatorAI"
 set "USER_TEMP_DATA=%TEMP%\VideoTranslatorAI"
-set "USER_LEGACY_DIR=%USERPROFILE%\VideoTranslatorAI"
 set "USER_LEGACY_WAV2LIP=%USERPROFILE%\.local\share\wav2lip"
 set "USER_LEGACY_SHORTCUT=%USERPROFILE%\Desktop\Video Translator AI.lnk"
+
+:: -- What the uninstaller removes --------------------------------------------
+:: Python packages by group. PKG_ALL is what the full uninstall removes. Every
+:: package of requirements\*.txt is in one of the groups or in PKG_SHARED,
+:: which stays because many other programs use it (a static test compares them).
+set "PKG_TTS=coqui-tts transformers silero-vad"
+set "PKG_TORCH=torch torchaudio torchvision torchcodec"
+set "PKG_WHISPER=faster-whisper ctranslate2 av"
+set "PKG_DEMUCS=demucs"
+set "PKG_WAV2LIP=new-basicsr basicsr facexlib dlib dlib-bin opencv-python librosa"
+set "PKG_DIARIZATION=pyannote.audio"
+set "PKG_TOOLS=yt-dlp edge-tts deep-translator pydub audioop-lts pyloudnorm soundfile sacremoses sentencepiece keyring"
+set "PKG_PLAYER=mpv python-mpv"
+set "PKG_ALL=%PKG_TTS% %PKG_TORCH% %PKG_WHISPER% %PKG_DEMUCS% %PKG_WAV2LIP% %PKG_DIARIZATION% %PKG_TOOLS% %PKG_PLAYER%"
+set "PKG_SHARED=numpy requests tqdm"
+:: Models of the app inside caches shared with other programs: whole folder
+:: names in a Hugging Face cache (models--owner--name) and the start of the many
+:: MarianMT ones, then the PyTorch files of Demucs and of the Wav2Lip face
+:: detector.
+set "HUB_MODELS=Systran--faster-whisper-tiny Systran--faster-whisper-base Systran--faster-whisper-small Systran--faster-whisper-medium Systran--faster-whisper-large-v2 Systran--faster-whisper-large-v3 mobiuslabsgmbh--faster-whisper-large-v3-turbo tts-hub--XTTS-v2 coqui--XTTS-v2 adefossez--HTDemucs Helsinki-NLP--opus-tatoeba-en-ja pyannote--speaker-diarization-3.1 pyannote--speaker-diarization-community-1 pyannote--segmentation-3.0 pyannote--wespeaker-voxceleb-resnet34-LM"
+set "HUB_PREFIX=Helsinki-NLP--opus-mt-"
+set "TORCH_MODELS=955717e8-8726e21a.th s3fd-619a316812.pth"
+set "XTTS_MODEL=tts_models--multilingual--multi-dataset--xtts_v2"
 
 :: Detect admin once, expose as IS_ADMIN=0/1
 call :check_admin
@@ -100,7 +120,7 @@ echo.
 if "%IS_ADMIN%"=="1" (
     echo   Administrator: YES
 ) else (
-    echo   Administrator: NO   [modes 1, 2 and 3 require Admin]
+    echo   Administrator: NO   [1 and 2 require Admin, 3 only in part]
 )
 echo.
 echo   [1] Install         (first-time setup)
@@ -117,7 +137,9 @@ if /i "%CHOICE%"=="q" goto end
 goto menu
 
 :dispatch
-if "%IS_ADMIN%"=="0" (
+:: The uninstaller also opens without admin rights, for the mode that only
+:: cleans the current account: a standard user who elevates becomes another one.
+if "%IS_ADMIN%"=="0" if /i not "%MODE%"=="uninstall" (
     color 0C
     echo.
     echo  ============================================
@@ -151,7 +173,8 @@ echo    setup_windows.bat update       Same as repair: gets the latest release f
 echo    setup_windows.bat uninstall    Uninstall (granular menu)
 echo    setup_windows.bat /?           This help
 echo.
-echo  All modes require Administrator privileges.
+echo  All modes require Administrator privileges, except the uninstall of
+echo  the current user only.
 echo.
 exit /b 0
 
@@ -290,15 +313,19 @@ echo  ============================================
 echo    Video Translator AI - Uninstaller v%SCRIPT_VERSION%
 echo  ============================================
 echo.
-echo   Administrator: YES
+if "%IS_ADMIN%"=="1" (
+    echo   Administrator: YES
+) else (
+    echo   Administrator: NO   [only mode 2 is available]
+)
 echo.
 echo   [1] Full uninstall - one click, ALL users
 echo       Removes app, shortcut, ffmpeg PATH, every user's config
 echo       and model cache, plus the Python AI packages.
 echo.
 echo   [2] Current user only
-echo       Removes only your personal config, model caches
-echo       (Whisper/XTTS) and legacy per-user install.
+echo       Removes only your personal config, the app's models,
+echo       saved keys and legacy per-user install.
 echo       Keeps the system-wide installation for other users.
 echo.
 echo   [3] Custom - granular, Y/N per category
@@ -308,10 +335,11 @@ echo.
 set "UCHOICE="
 set /p "UCHOICE=Your choice [1/2/3/Q]: "
 call :logfile "Uninstall menu: choice %UCHOICE%"
-if /i "%UCHOICE%"=="1" goto uninst_full
 if /i "%UCHOICE%"=="2" goto uninst_user
-if /i "%UCHOICE%"=="3" goto uninst_custom
 if /i "%UCHOICE%"=="q" goto end
+if "%IS_ADMIN%"=="0" goto uninst_menu
+if /i "%UCHOICE%"=="1" goto uninst_full
+if /i "%UCHOICE%"=="3" goto uninst_custom
 goto uninst_menu
 
 
@@ -323,13 +351,13 @@ echo  ============================================
 echo  - Application folder: %INSTALL_DIR%
 echo  - Desktop shortcut and Start Menu entries
 echo  - ffmpeg from machine PATH
-echo  - All users' HF model caches (Whisper, XTTS, MarianMT)
+echo  - All users' models of this app (Whisper, XTTS, MarianMT, Demucs, pyannote, Wav2Lip)
 echo  - All users' VTAI config, logs, player/JS runtimes and temp files
 echo  - Your saved keys (HF token, ElevenLabs) in Windows Credential Manager
 echo  - All legacy per-user installs
-echo  - All Python AI packages (coqui-tts, torch, demucs, ...)
+echo  - Python packages: %PKG_ALL%
 echo.
-echo  OPTIONAL (asked below): Python 3.11, Git for Windows, Ollama.
+echo  OPTIONAL (asked below): pip download cache, Python 3.11, Git for Windows, Ollama.
 echo  NOT removed automatically: VS C++ Build Tools (use "Apps and features").
 echo.
 set "CONFIRM="
@@ -341,15 +369,17 @@ if not "%CONFIRM%"=="YES" (
     goto uninst_menu
 )
 echo.
-echo  --- Optional: also uninstall Python 3.11, Git, and Ollama? ---
+echo  --- Optional: also remove the pip cache, Python 3.11, Git, and Ollama? ---
+set "Q_PIP_FULL="
 set "Q_PY_FULL="
 set "Q_GIT_FULL="
 set "Q_OLL_FULL="
+set /p "Q_PIP_FULL=Empty the download cache of pip, shared with other programs (can be GB) ? [Y/N]: "
 set /p "Q_PY_FULL=Uninstall Python 3.11 and its per-user packages ? [Y/N]: "
 set /p "Q_GIT_FULL=Uninstall Git for Windows ? [Y/N]: "
 set /p "Q_OLL_FULL=Uninstall Ollama (also wipes downloaded models, can be GB) ? [Y/N]: "
 echo.
-call :logfile "Full uninstall: confirmed. Also remove Python=%Q_PY_FULL% Git=%Q_GIT_FULL% Ollama=%Q_OLL_FULL%"
+call :logfile "Full uninstall: confirmed. Also remove pip cache=%Q_PIP_FULL% Python=%Q_PY_FULL% Git=%Q_GIT_FULL% Ollama=%Q_OLL_FULL%"
 call :remove_app
 call :remove_shortcut_public
 call :remove_ffmpeg_path
@@ -358,6 +388,7 @@ call :remove_user_configs_all
 call :remove_user_caches_all
 call :remove_saved_keys
 call :remove_python_packages_all
+if /i "%Q_PIP_FULL%"=="Y" call :purge_pip_cache
 if /i "%Q_PY_FULL%"=="Y" call :remove_python
 if /i "%Q_GIT_FULL%"=="Y" call :remove_git
 if /i "%Q_OLL_FULL%"=="Y" call :remove_ollama
@@ -370,7 +401,8 @@ echo  ============================================
 echo    Current user only ( %USERNAME% )
 echo  ============================================
 echo  - VTAI config and logs ( %USER_APP_DATA% )
-echo  - HF model cache (Whisper, XTTS, MarianMT), player/JS runtimes, temp files
+echo  - Models of this app (Whisper, XTTS, MarianMT, Demucs, pyannote, Wav2Lip face detector)
+echo  - Player/JS runtimes, ffmpeg downloaded by the app, temp files
 echo  - Saved keys (HF token, ElevenLabs) in Windows Credential Manager
 echo  - Legacy per-user install, if present
 echo.
@@ -385,11 +417,16 @@ if /i not "%CONFIRM%"=="Y" (
     goto uninst_menu
 )
 echo.
+:: Started without admin rights, the app installs and updates its packages
+:: here. The folder belongs to the user's Python, so the user decides.
+set "Q_PYUSER="
+if exist "%APPDATA%\Python" set /p "Q_PYUSER=Also remove the app's Python packages from your own folder %APPDATA%\Python ? [Y/N]: "
 call :logfile "Current user uninstall: confirmed for %USERNAME%"
 call :remove_user_config_current
 call :remove_user_cache_current
 call :remove_saved_keys
 call :remove_legacy_current_user
+if /i "%Q_PYUSER%"=="Y" call :remove_user_site_packages
 goto uninst_done
 
 
@@ -408,7 +445,7 @@ set /p "Q_SC=Remove the Desktop shortcut and Start Menu entries ? [Y/N]: "
 if /i "!Q_SC!"=="Y" call :remove_shortcut_public
 
 set "Q_PATH="
-set /p "Q_PATH=Remove ffmpeg from machine PATH ? [Y/N]: "
+set /p "Q_PATH=Remove the app's ffmpeg from the machine PATH and from yours ? [Y/N]: "
 if /i "!Q_PATH!"=="Y" call :remove_ffmpeg_path
 
 set "Q_LEG="
@@ -420,7 +457,7 @@ set /p "Q_CFG_ALL=Remove VTAI config and logs for ALL users ? [Y/N]: "
 if /i "!Q_CFG_ALL!"=="Y" call :remove_user_configs_all
 
 set "Q_CACHE_ALL="
-set /p "Q_CACHE_ALL=Remove model caches (Whisper, XTTS, MarianMT, ~3-5 GB), runtimes and temp files for ALL users ? [Y/N]: "
+set /p "Q_CACHE_ALL=Remove the app's models (Whisper, XTTS, MarianMT, Demucs, pyannote, Wav2Lip), runtimes and temp files for ALL users ? [Y/N]: "
 if /i "!Q_CACHE_ALL!"=="Y" call :remove_user_caches_all
 
 echo.
@@ -434,7 +471,7 @@ set /p "Q_KEYS=Remove your saved keys (HF token, ElevenLabs) from Credential Man
 if /i "!Q_KEYS!"=="Y" call :remove_saved_keys
 
 set "Q_CACHE="
-set /p "Q_CACHE=Remove your model caches (Whisper, XTTS, MarianMT), runtimes and temp files ? [Y/N]: "
+set /p "Q_CACHE=Remove your models of the app (Whisper, XTTS, MarianMT, Demucs, pyannote, Wav2Lip), runtimes and temp files ? [Y/N]: "
 if /i "!Q_CACHE!"=="Y" call :remove_user_cache_current
 
 set "Q_LEG_ME="
@@ -443,57 +480,55 @@ if /i "!Q_LEG_ME!"=="Y" call :remove_legacy_current_user
 
 echo.
 echo  --- Python AI packages (installed system-wide) ---
-where python >nul 2>&1
+call :uninst_find_python
 if errorlevel 1 (
-    echo  [^^!] python not found in PATH, skipping package removal.
+    echo  [^^!] The Python of the app was not found, skipping package removal.
     goto uninst_custom_tools
 )
-if not defined PYTHON_EXE (
-    for /f "tokens=*" %%i in ('where python 2^>nul') do (
-        if not defined PYTHON_EXE set "PYTHON_EXE=%%i"
-    )
-)
-if not defined PYTHON_EXE set "PYTHON_EXE=python"
 
 set "Q_TTS="
-set /p "Q_TTS=Remove TTS group (coqui-tts, transformers) ? [Y/N]: "
-if /i "!Q_TTS!"=="Y" call :pip_remove coqui-tts transformers
-if /i "!Q_TTS!"=="Y" call :logfile "Custom uninstall: pip uninstall coqui-tts transformers - code !ERRORLEVEL!"
+set /p "Q_TTS=Remove TTS group (%PKG_TTS%) ? [Y/N]: "
+if /i "!Q_TTS!"=="Y" call :pip_remove %PKG_TTS%
+if /i "!Q_TTS!"=="Y" call :logfile "Custom uninstall: pip uninstall %PKG_TTS% - code !ERRORLEVEL!"
 
 set "Q_TORCH="
-set /p "Q_TORCH=Remove PyTorch stack (torch, torchaudio, torchvision, torchcodec) ? [Y/N]: "
-if /i "!Q_TORCH!"=="Y" call :pip_remove torch torchaudio torchvision torchcodec
-if /i "!Q_TORCH!"=="Y" call :logfile "Custom uninstall: pip uninstall torch torchaudio torchvision torchcodec - code !ERRORLEVEL!"
+set /p "Q_TORCH=Remove PyTorch stack (%PKG_TORCH%) ? [Y/N]: "
+if /i "!Q_TORCH!"=="Y" call :pip_remove %PKG_TORCH%
+if /i "!Q_TORCH!"=="Y" call :logfile "Custom uninstall: pip uninstall %PKG_TORCH% - code !ERRORLEVEL!"
 
 set "Q_WHI="
-set /p "Q_WHI=Remove Whisper + ctranslate2 ? [Y/N]: "
-if /i "!Q_WHI!"=="Y" call :pip_remove faster-whisper ctranslate2
-if /i "!Q_WHI!"=="Y" call :logfile "Custom uninstall: pip uninstall faster-whisper ctranslate2 - code !ERRORLEVEL!"
+set /p "Q_WHI=Remove Whisper (%PKG_WHISPER%) ? [Y/N]: "
+if /i "!Q_WHI!"=="Y" call :pip_remove %PKG_WHISPER%
+if /i "!Q_WHI!"=="Y" call :logfile "Custom uninstall: pip uninstall %PKG_WHISPER% - code !ERRORLEVEL!"
 
 set "Q_DEM="
 set /p "Q_DEM=Remove Demucs ? [Y/N]: "
-if /i "!Q_DEM!"=="Y" call :pip_remove demucs
-if /i "!Q_DEM!"=="Y" call :logfile "Custom uninstall: pip uninstall demucs - code !ERRORLEVEL!"
+if /i "!Q_DEM!"=="Y" call :pip_remove %PKG_DEMUCS%
+if /i "!Q_DEM!"=="Y" call :logfile "Custom uninstall: pip uninstall %PKG_DEMUCS% - code !ERRORLEVEL!"
 
 set "Q_W2L="
-set /p "Q_W2L=Remove Wav2Lip deps (new-basicsr/basicsr, facexlib, dlib) ? [Y/N]: "
-if /i "!Q_W2L!"=="Y" call :pip_remove new-basicsr basicsr facexlib dlib dlib-bin
-if /i "!Q_W2L!"=="Y" call :logfile "Custom uninstall: pip uninstall new-basicsr basicsr facexlib dlib dlib-bin - code !ERRORLEVEL!"
+set /p "Q_W2L=Remove Wav2Lip deps (%PKG_WAV2LIP%) ? [Y/N]: "
+if /i "!Q_W2L!"=="Y" call :pip_remove %PKG_WAV2LIP%
+if /i "!Q_W2L!"=="Y" call :logfile "Custom uninstall: pip uninstall %PKG_WAV2LIP% - code !ERRORLEVEL!"
 
 set "Q_PYA="
 set /p "Q_PYA=Remove pyannote.audio (speaker diarization) ? [Y/N]: "
-if /i "!Q_PYA!"=="Y" call :pip_remove pyannote.audio
-if /i "!Q_PYA!"=="Y" call :logfile "Custom uninstall: pip uninstall pyannote.audio - code !ERRORLEVEL!"
+if /i "!Q_PYA!"=="Y" call :pip_remove %PKG_DIARIZATION%
+if /i "!Q_PYA!"=="Y" call :logfile "Custom uninstall: pip uninstall %PKG_DIARIZATION% - code !ERRORLEVEL!"
 
 set "Q_MIS="
-set /p "Q_MIS=Remove pipeline utilities (yt-dlp, edge-tts, deep-translator, pydub, pyloudnorm, soundfile, sacremoses, sentencepiece) ? [Y/N]: "
-if /i "!Q_MIS!"=="Y" call :pip_remove yt-dlp edge-tts deep-translator pydub pyloudnorm soundfile sacremoses sentencepiece
-if /i "!Q_MIS!"=="Y" call :logfile "Custom uninstall: pip uninstall yt-dlp edge-tts deep-translator pydub pyloudnorm soundfile sacremoses sentencepiece - code !ERRORLEVEL!"
+set /p "Q_MIS=Remove pipeline utilities (%PKG_TOOLS%) ? [Y/N]: "
+if /i "!Q_MIS!"=="Y" call :pip_remove %PKG_TOOLS%
+if /i "!Q_MIS!"=="Y" call :logfile "Custom uninstall: pip uninstall %PKG_TOOLS% - code !ERRORLEVEL!"
 
 set "Q_MPV="
 set /p "Q_MPV=Remove the integrated video player package (mpv / python-mpv) ? [Y/N]: "
-if /i "!Q_MPV!"=="Y" call :pip_remove mpv python-mpv
-if /i "!Q_MPV!"=="Y" call :logfile "Custom uninstall: pip uninstall mpv python-mpv - code !ERRORLEVEL!"
+if /i "!Q_MPV!"=="Y" call :pip_remove %PKG_PLAYER%
+if /i "!Q_MPV!"=="Y" call :logfile "Custom uninstall: pip uninstall %PKG_PLAYER% - code !ERRORLEVEL!"
+
+set "Q_PIP="
+set /p "Q_PIP=Empty the download cache of pip, shared with other programs (can be GB) ? [Y/N]: "
+if /i "!Q_PIP!"=="Y" call :purge_pip_cache
 
 :uninst_custom_tools
 echo.
@@ -536,6 +571,18 @@ echo  "Apps and features" (Windows Settings) - entries like
 echo  "Python 3.11.9", "Git" or "Visual Studio Build Tools"
 echo  can be removed from there manually.
 echo.
+echo  Left in place on purpose, because other programs may use it:
+echo   - Python packages %PKG_SHARED% and the packages that pip added for
+echo     the removed ones: only uninstalling Python 3.11 removes them all
+echo   - Microsoft Visual C++ runtime, Visual Studio Build Tools
+echo   - small caches of yt-dlp, mpv, matplotlib and Hugging Face downloads
+echo   - in %%TEMP%%, videos of a download that was interrupted by a crash,
+echo     if any: yt_*.mp4 files and ytdl_* folders
+echo  Other Windows accounts keep what only they can remove: their saved keys,
+echo  their own Python packages and their PATH. From each account open this
+echo  script without admin rights and choose [3], then [2].
+echo  Your videos and subtitles are never touched.
+echo.
 echo  Setup log (kept on purpose): %VTAI_SETUP_LOG%
 echo.
 pause
@@ -569,7 +616,8 @@ goto :eof
 :logfile
 set "VTAI_LOG_RC=%ERRORLEVEL%"
 if defined VTAI_CP "%VTAI_CHCP%" 65001 >nul
->>"%VTAI_SETUP_LOG%" echo [%TIME%] %~1
+set "VTAI_LOG_MSG=%~1"
+>>"%VTAI_SETUP_LOG%" echo [%TIME%] !VTAI_LOG_MSG!
 if defined VTAI_CP "%VTAI_CHCP%" %VTAI_CP% >nul
 exit /b %VTAI_LOG_RC%
 
@@ -595,7 +643,7 @@ goto :eof
 echo.
 echo  [*] Validating installation...
 if not defined PYTHON_EXE set "PYTHON_EXE=python"
-"%PYTHON_EXE%" -c "import torch, faster_whisper, demucs, edge_tts, soundfile, numpy, requests" >nul 2>&1
+"%PYTHON_EXE%" -c "import torch, faster_whisper, av, demucs, edge_tts, soundfile, numpy, requests, yt_dlp, deep_translator, pydub, pyloudnorm" >nul 2>&1
 if errorlevel 1 (
     echo.
     echo  ============================================
@@ -614,12 +662,18 @@ if errorlevel 1 (
     call :check_module soundfile "soundfile"
     call :check_module numpy "numpy"
     call :check_module requests "requests"
+    call :check_module av "av (PyAV)"
+    call :check_module yt_dlp "yt-dlp"
+    call :check_module deep_translator "deep-translator"
+    call :check_module pydub "pydub"
+    call :check_module pyloudnorm "pyloudnorm"
     echo.
     pause
     exit /b 1
 )
 echo  [+] All core modules importable.
-call :logfile "Validation: core modules torch, faster_whisper, demucs, edge_tts, soundfile, numpy, requests import ok"
+call :logfile "Validation: core modules torch, faster_whisper, av, demucs, edge_tts, soundfile, numpy, requests, yt_dlp, deep_translator, pydub, pyloudnorm import ok"
+call :check_profiles
 pushd "%INSTALL_DIR%" >nul 2>&1
 "%PYTHON_EXE%" -c "import video_translator_gui" >nul 2>&1
 set "APP_IMPORT_RC=%ERRORLEVEL%"
@@ -647,6 +701,23 @@ exit /b 0
 "%PYTHON_EXE%" -c "import %~1" >nul 2>&1
 if errorlevel 1 echo     - %~2
 if errorlevel 1 call :logfile "Validation: missing module %~1"
+goto :eof
+
+
+:: Compares the installed packages with the requirement profiles: an optional
+:: package that is missing (lip sync, voice cloning, diarization) or a version
+:: outside the tested range (OpenCV 5, numpy 2.4) is reported, not fatal. The
+:: lines go to the log, so they never carry the < and > of the profiles.
+:check_profiles
+"%PYTHON_EXE%" -c "import re, sys; from importlib import metadata; from pip._vendor.packaging.requirements import Requirement; norm = lambda name: re.sub(r'[-_.]+', '-', name).lower(); have = {norm(d.metadata.get('Name') or ''): d.version for d in reversed(list(metadata.distributions()))}; have.setdefault('dlib', have.get('dlib-bin')); reqs = [Requirement(line) for path in sys.argv[1:] for line in open(path, encoding='utf-8').read().splitlines() if line.strip() and line[0] not in '#-']; reqs = [r for r in reqs if not r.marker or r.marker.evaluate()]; [print(r.name + (': version ' + have[norm(r.name)] + ' is outside the tested range' if have.get(norm(r.name)) else ': not installed')) for r in reqs if not have.get(norm(r.name)) or not r.specifier.contains(have[norm(r.name)], prereleases=True)]" "%CORE_REQUIREMENTS%" "%GPU_REQUIREMENTS%" "%OPTIONAL_REQUIREMENTS%" "%WAV2LIP_REQUIREMENTS%" "%PLAYER_REQUIREMENTS%" > "%TEMP%\vtai_profiles.txt" 2>nul
+set "_PROFILES_BAD="
+for /f "usebackq delims=" %%L in ("%TEMP%\vtai_profiles.txt") do (
+    echo     - %%L
+    call :logfile "Validation: %%L"
+    set "_PROFILES_BAD=1"
+)
+del /Q "%TEMP%\vtai_profiles.txt" >nul 2>&1
+if defined _PROFILES_BAD echo  [^^!] Some features may not work until these are fixed; [2] Repair / Update tries them again.
 goto :eof
 
 
@@ -761,10 +832,7 @@ exit /b 1
 
 
 :legacy_cleanup_current
-if exist "%USER_LEGACY_DIR%" (
-    echo  [*] Removing legacy per-user install: %USER_LEGACY_DIR%
-    rmdir /S /Q "%USER_LEGACY_DIR%" 2>nul
-)
+call :remove_legacy_dir "%USERPROFILE%"
 if exist "%USER_LEGACY_WAV2LIP%" (
     echo  [*] Rimozione vecchi modelli Wav2Lip per-utente...
     rmdir /S /Q "%USER_LEGACY_WAV2LIP%" 2>nul
@@ -1359,7 +1427,9 @@ if defined _DLIB_OK (
 :: KeyError '__version__' (PEP 667 broke its setup.py exec/locals pattern).
 :: new-basicsr installs the SAME 'basicsr' module so all imports stay valid.
 :: wav2lip.txt keeps OpenCV below 5, which has no cv2.CascadeClassifier.
-"%PYTHON_EXE%" -m pip install -c "%CORE_REQUIREMENTS%" -c "%OPTIONAL_REQUIREMENTS%" -c "%GPU_REQUIREMENTS%" -c "%WAV2LIP_REQUIREMENTS%" opencv-python new-basicsr facexlib --quiet
+:: librosa and tqdm are imported by Wav2Lip and came only with coqui-tts, so
+:: they were missing whenever voice cloning could not be installed.
+"%PYTHON_EXE%" -m pip install -c "%CORE_REQUIREMENTS%" -c "%OPTIONAL_REQUIREMENTS%" -c "%GPU_REQUIREMENTS%" -c "%WAV2LIP_REQUIREMENTS%" opencv-python librosa tqdm new-basicsr facexlib --quiet
 :: NB: parens inside `echo` inside an `if () else ()` block prematurely
 :: close the else branch in cmd's parser. Use ^( ^) to escape, or drop them.
 if errorlevel 1 (
@@ -1411,6 +1481,8 @@ if errorlevel 1 (
 
 :step_wav2lip_clone
 echo  [*] Cloning Wav2Lip repo...
+:: An interrupted clone leaves a folder that git refuses to clone into again.
+if exist "%WAV2LIP_REPO%" rmdir /S /Q "%WAV2LIP_REPO%" 2>nul
 git clone --depth 1 https://github.com/Rudrabha/Wav2Lip.git "%WAV2LIP_REPO%"
 if errorlevel 1 (
     echo  [^^!] Wav2Lip clone failed. Lip Sync disabled.
@@ -1420,12 +1492,26 @@ if errorlevel 1 (
 )
 
 :step_wav2lip_repo_done
-if exist "%WAV2LIP_MODEL%" (
+:: librosa 0.10 takes the arguments of mel by name only and Wav2Lip passes
+:: them by position. The app fixes the repo only when it clones it itself, and
+:: it cannot write to Program Files. Fixing it twice changes nothing.
+if exist "%WAV2LIP_REPO%\audio.py" (
+    "%PYTHON_EXE%" -c "import pathlib, sys; path = pathlib.Path(sys.argv[1]); old = path.read_text(encoding='utf-8'); new = old.replace('mel(hp.sample_rate, hp.n_fft,', 'mel(sr=hp.sample_rate, n_fft=hp.n_fft,'); new == old or path.write_text(new, encoding='utf-8')" "%WAV2LIP_REPO%\audio.py" >nul 2>&1
+    if errorlevel 1 call :logfile "Step 3/6 lip sync: audio.py could NOT be adapted to the installed librosa"
+)
+
+if not exist "%WAV2LIP_MODEL%" goto step_wav2lip_download
+call :wav2lip_model_ok
+if not errorlevel 1 (
     echo  [+] Wav2Lip GAN model already present.
     call :logfile "Step 3/6 lip sync model: already present"
     goto step_wav2lip_model_done
 )
+echo  [^^!] The Wav2Lip model on disk is damaged or incomplete, downloading it again.
+call :logfile "Step 3/6 lip sync model: SHA256 MISMATCH on the file present, downloading it again"
+del /Q "%WAV2LIP_MODEL%" >nul 2>&1
 
+:step_wav2lip_download
 echo  [*] Downloading Wav2Lip GAN model ^(~416MB^)...
 
 call :wav2lip_try_mirror "https://huggingface.co/Non-playing-Character/Wave2lip/resolve/main/wav2lip_gan.pth" "primary mirror (Non-playing-Character)"
@@ -1463,6 +1549,16 @@ del /Q "%WAV2LIP_MODEL%" >nul 2>&1
 exit /b 0
 
 
+:: Exit code 1 only when the model has another SHA256, e.g. after a download
+:: that was interrupted. A hash that cannot be computed keeps the file.
+:wav2lip_model_ok
+set "GOT_SHA256="
+for /f %%h in ('powershell -NoProfile -Command "(Get-FileHash '%WAV2LIP_MODEL%' -Algorithm SHA256).Hash.ToLower()"') do set "GOT_SHA256=%%h"
+if not defined GOT_SHA256 exit /b 0
+if /i "%GOT_SHA256%"=="%WAV2LIP_SHA256%" exit /b 0
+exit /b 1
+
+
 :: %~1 = URL, %~2 = label
 :wav2lip_try_mirror
 echo  [*] Trying %~2...
@@ -1493,7 +1589,7 @@ exit /b 1
 echo.
 echo [%~1] Installing ffmpeg...
 
-if exist "%FFMPEG_DIR%\ffmpeg.exe" (
+if exist "%FFMPEG_DIR%\ffmpeg.exe" if exist "%FFMPEG_DIR%\ffprobe.exe" (
     echo  [+] ffmpeg already present, skipping download.
     call :logfile "Step 4/6 ffmpeg: already present"
     goto step_ffmpeg_path
@@ -1785,17 +1881,32 @@ powershell -NoProfile -Command ^
     "    Write-Host '  [+] Removed from machine PATH.'" ^
     "  } else { Write-Host '  [-] Not in machine PATH, skipping.' }" ^
     "}"
+call :remove_ffmpeg_user_path
+exit /b 0
+
+:: The app without the installer's ffmpeg downloads one to .local\bin\ffmpeg
+:: and adds it to the PATH of the account. Only that entry and the one of the
+:: old per-user install go; the raw value is kept, with its %% references.
+:remove_ffmpeg_user_path
+call :logfile "Removing ffmpeg from the PATH of %USERNAME%"
+powershell -NoProfile -Command ^
+    "$k = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment', $true);" ^
+    "if ($k -and $k.GetValue('Path')) {" ^
+    "  $p = [string]$k.GetValue('Path', '', 'DoNotExpandEnvironmentNames');" ^
+    "  $mine = ($env:USERPROFILE + '\.local\bin\ffmpeg'), ($env:USERPROFILE + '\VideoTranslatorAI\ffmpeg');" ^
+    "  $new = ($p -split ';' | Where-Object { $mine -notcontains $_ }) -join ';';" ^
+    "  if ($new -ne $p) {" ^
+    "    $k.SetValue('Path', $new, $k.GetValueKind('Path'));" ^
+    "    Write-Host '  [+] Removed from your PATH.'" ^
+    "  }" ^
+    "}"
 exit /b 0
 
 :remove_legacy_all_users
 echo  [*] Removing legacy per-user installs for all Windows users ...
 call :logfile "Removing legacy per-user installs for all users"
 for /d %%U in ("%SystemDrive%\Users\*") do (
-    if exist "%%~U\VideoTranslatorAI" (
-        echo      - %%~nxU : legacy app folder
-        call :logfile "  user %%~nxU: removing legacy app folder"
-        rmdir /S /Q "%%~U\VideoTranslatorAI" 2>nul
-    )
+    call :remove_legacy_dir "%%~U"
     if exist "%%~U\.local\share\wav2lip" (
         echo      - %%~nxU : legacy wav2lip
         call :logfile "  user %%~nxU: removing legacy wav2lip"
@@ -1810,10 +1921,25 @@ for /d %%U in ("%SystemDrive%\Users\*") do (
 echo  [+] Done.
 exit /b 0
 
+:: %~1 = profile folder. The old per-user install never had setup_windows.bat:
+:: a VideoTranslatorAI folder with it is the release or the git clone the user
+:: downloaded there, maybe the one this script runs from. That one stays.
+:remove_legacy_dir
+if not exist "%~1\VideoTranslatorAI" exit /b 0
+if exist "%~1\VideoTranslatorAI\setup_windows.bat" (
+    echo  [-] Kept "%~1\VideoTranslatorAI": it is the downloaded release, not an old install.
+    call :logfile "Legacy per-user install: kept %~1\VideoTranslatorAI, it holds the downloaded release"
+    exit /b 0
+)
+echo  [*] Removing legacy per-user install: "%~1\VideoTranslatorAI"
+call :logfile "Removing legacy per-user install: %~1\VideoTranslatorAI"
+rmdir /S /Q "%~1\VideoTranslatorAI" 2>nul
+exit /b 0
+
 :remove_legacy_current_user
 echo  [*] Removing legacy per-user install for %USERNAME% ...
 call :logfile "Removing legacy per-user install for %USERNAME%"
-if exist "%USER_LEGACY_DIR%" rmdir /S /Q "%USER_LEGACY_DIR%" 2>nul
+call :remove_legacy_dir "%USERPROFILE%"
 if exist "%USER_LEGACY_WAV2LIP%" rmdir /S /Q "%USER_LEGACY_WAV2LIP%" 2>nul
 if exist "%USER_LEGACY_SHORTCUT%" del /Q "%USER_LEGACY_SHORTCUT%" 2>nul
 echo  [+] Done.
@@ -1854,16 +1980,7 @@ exit /b 0
 echo  [*] Removing model caches, runtimes and temp files for all users ...
 call :logfile "Removing model caches, runtimes and temp files for all users"
 for /d %%U in ("%SystemDrive%\Users\*") do (
-    if exist "%%~U\.cache\huggingface\hub" (
-        for /d %%M in ("%%~U\.cache\huggingface\hub\models--*") do (
-            echo %%~nxM | findstr /i "whisper XTTS coqui wav2vec pyannote opus-mt" >nul && rmdir /S /Q "%%~M" 2>nul
-        )
-    )
-    if exist "%%~U\AppData\Local\tts" (
-        echo      - %%~nxU : XTTS cache
-        call :logfile "  user %%~nxU: removing XTTS cache"
-        rmdir /S /Q "%%~U\AppData\Local\tts" 2>nul
-    )
+    call :remove_profile_models "%%~U" "%%~U\AppData\Local\tts"
     if exist "%%~U\AppData\Local\VideoTranslatorAI" (
         echo      - %%~nxU : player and JS runtimes
         call :logfile "  user %%~nxU: removing player and JS runtimes"
@@ -1874,78 +1991,152 @@ for /d %%U in ("%SystemDrive%\Users\*") do (
         call :logfile "  user %%~nxU: removing temp files"
         rmdir /S /Q "%%~U\AppData\Local\Temp\VideoTranslatorAI" 2>nul
     )
+    call :remove_temp_leftovers "%%~U\AppData\Local\Temp"
 )
+call :remove_moved_models
 echo  [+] Done.
 exit /b 0
 
 :remove_user_cache_current
 echo  [*] Removing model caches, runtimes and temp files for %USERNAME% ...
 call :logfile "Removing model caches, runtimes and temp files for %USERNAME%"
-if exist "%USER_HF_CACHE%\hub" (
-    for /d %%M in ("%USER_HF_CACHE%\hub\models--*") do (
-        echo %%~nxM | findstr /i "whisper XTTS coqui wav2vec pyannote opus-mt" >nul && rmdir /S /Q "%%~M" 2>nul
-    )
-)
-if exist "%USER_XTTS_CACHE%" rmdir /S /Q "%USER_XTTS_CACHE%" 2>nul
+call :remove_profile_models "%USERPROFILE%" "%LOCALAPPDATA%\tts"
+call :remove_moved_models
+call :remove_ffmpeg_user_path
 if exist "%USER_LOCAL_DATA%" rmdir /S /Q "%USER_LOCAL_DATA%" 2>nul
 if exist "%USER_TEMP_DATA%" rmdir /S /Q "%USER_TEMP_DATA%" 2>nul
+call :remove_temp_leftovers "%TEMP%"
 echo  [+] Done.
 exit /b 0
 
-:remove_saved_keys
-:: Windows Credential Manager entries written through the keyring package
-:: (service VideoTranslatorAI). Per Windows account: only the current user's
-:: can be removed from here. Runs before the Python packages are removed.
-echo  [*] Removing saved keys (HF token, ElevenLabs) for %USERNAME% ...
-where python >nul 2>&1
+:: %~1 = profile folder, %~2 = its Coqui TTS folder. Removes the models of the
+:: app from their default places, and the ffmpeg that the app downloaded.
+:remove_profile_models
+if exist "%~1\.cache" echo      - "%~nx1" : models of the app
+if exist "%~1\.cache" call :logfile "  user %~nx1: removing the models of the app"
+call :remove_hub_models "%~1\.cache\huggingface\hub"
+call :remove_torch_models "%~1\.cache\torch"
+call :remove_tts_models "%~2"
+if not exist "%~1\.local\bin\ffmpeg" exit /b 0
+for %%F in (ffmpeg.exe ffprobe.exe ffmpeg.zip) do if exist "%~1\.local\bin\ffmpeg\%%F" del /F /Q "%~1\.local\bin\ffmpeg\%%F" 2>nul
+for /d %%D in ("%~1\.local\bin\ffmpeg\ffmpeg-*-win64-gpl*") do rmdir /S /Q "%%~D" 2>nul
+call :remove_empty_dir "%~1\.local\bin\ffmpeg"
+exit /b 0
+
+:: The same models where the environment variables of the libraries moved them.
+:: Only the variables of the current user and of the machine are visible here.
+:remove_moved_models
+if defined XDG_CACHE_HOME call :remove_hub_models "%XDG_CACHE_HOME%\huggingface\hub"
+if defined XDG_CACHE_HOME call :remove_torch_models "%XDG_CACHE_HOME%\torch"
+if defined HF_HOME call :remove_hub_models "%HF_HOME%\hub"
+if defined HUGGINGFACE_HUB_CACHE call :remove_hub_models "%HUGGINGFACE_HUB_CACHE%"
+if defined HF_HUB_CACHE call :remove_hub_models "%HF_HUB_CACHE%"
+if defined TORCH_HOME call :remove_torch_models "%TORCH_HOME%"
+if defined PYANNOTE_CACHE call :remove_hub_models "%PYANNOTE_CACHE%"
+if defined XDG_DATA_HOME call :remove_tts_models "%XDG_DATA_HOME%\tts"
+if defined TTS_HOME call :remove_tts_models "%TTS_HOME%\tts"
+exit /b 0
+
+:: %~1 = folder with the layout of a Hugging Face hub cache. Other programs
+:: keep their models there too: only the ones named in HUB_MODELS go.
+:remove_hub_models
+if not exist "%~1" exit /b 0
+if exist "%~1\blobs\.huggingface-shared-blobs" call :remove_hub_blobs "%~1"
+for /d %%M in ("%~1\models--*" "%~1\.locks\models--*") do (
+    for %%N in (%HUB_MODELS%) do if /i "%%~nxM"=="models--%%N" rmdir /S /Q "%%~M" 2>nul
+    echo %%~nxM| findstr /i /b "models--%HUB_PREFIX%" >nul && rmdir /S /Q "%%~M" 2>nul
+)
+call :remove_empty_dir "%~1\.locks"
+exit /b 0
+
+:: Newer huggingface_hub versions can keep the big files once in hub\blobs and
+:: only link them from the model folders. The library itself drops the ones no
+:: other model uses; removing just the folders would leave gigabytes behind.
+:remove_hub_blobs
+call :uninst_find_python
+if not errorlevel 1 "%PYTHON_EXE%" -c "import dataclasses, sys; from huggingface_hub import scan_cache_dir; info = scan_cache_dir(sys.argv[1]); names = ['models--' + name for name in sys.argv[2].lower().split()]; start = 'models--' + sys.argv[3].lower(); mine = [repo for repo in info.repos if repo.repo_path.name.lower() in names or repo.repo_path.name.lower().startswith(start)]; dataclasses.replace(info, repos=frozenset(mine)).delete_revisions(*[rev.commit_hash for repo in mine for rev in repo.revisions]).execute()" "%~1\." "%HUB_MODELS%" "%HUB_PREFIX%" >nul 2>&1
 if errorlevel 1 (
-    echo  [^^!] python not found in PATH, skipping. Remove them in Credential Manager.
-    call :logfile "Remove saved keys for %USERNAME%: SKIPPED - python not found, check Credential Manager"
-    exit /b 0
+    echo  [^^!] Some model files may stay in "%~1\blobs": the command hf cache prune removes them.
+    call :logfile "Remove models: shared files may stay in %~1\blobs, hf cache prune removes them"
+)
+exit /b 0
+
+:: %~1 = PyTorch home folder: only the files in TORCH_MODELS and the pyannote
+:: models go.
+:remove_torch_models
+if not exist "%~1" exit /b 0
+for %%F in (%TORCH_MODELS%) do if exist "%~1\hub\checkpoints\%%F" del /F /Q "%~1\hub\checkpoints\%%F" 2>nul
+call :remove_hub_models "%~1\pyannote"
+for %%D in (pyannote hub\checkpoints hub) do call :remove_empty_dir "%~1\%%D"
+call :remove_empty_dir "%~1"
+exit /b 0
+
+:: A plain rmdir also removes a junction to a full folder, so look inside
+:: first: the user may have moved a shared cache to another drive that way.
+:remove_empty_dir
+dir /b /a "%~1" 2>nul | findstr "^" >nul || rmdir "%~1" 2>nul
+exit /b 0
+
+:: %~1 = Coqui TTS folder: only XTTS v2 goes, other voices are not of the app.
+:remove_tts_models
+if not exist "%~1" exit /b 0
+if exist "%~1\%XTTS_MODEL%" rmdir /S /Q "%~1\%XTTS_MODEL%" 2>nul
+call :remove_empty_dir "%~1"
+exit /b 0
+
+:: %~1 = temp folder. What the app leaves there when it is closed by force;
+:: the log of the Ollama server is never deleted by the app itself.
+:remove_temp_leftovers
+for /d %%D in ("%~1\vidtrans_*" "%~1\vtai-extract-*" "%~1\vtai-ollama-*") do rmdir /S /Q "%%~D" 2>nul
+for %%F in ("%~1\vtai_*" "%~1\ollama-serve-*.log") do del /F /Q "%%~F" 2>nul
+exit /b 0
+
+:: Sets PYTHON_EXE to the Python the packages were installed into, looked up
+:: in the order of :step_python. The first python on PATH alone is not enough:
+:: it can be the Microsoft Store stub, or a version the app does not support
+:: next to the Python 3.11 of the installer. Exit code 1 when none is found.
+:uninst_find_python
+if defined PYTHON_EXE exit /b 0
+py -3.11 -c "import sys" >nul 2>&1
+if not errorlevel 1 (
+    for /f "tokens=*" %%i in ('py -3.11 -c "import sys; print(sys.executable)" 2^>nul') do set "PYTHON_EXE=%%i"
 )
 if not defined PYTHON_EXE (
     for /f "tokens=*" %%i in ('where python 2^>nul') do (
-        if not defined PYTHON_EXE set "PYTHON_EXE=%%i"
+        if not defined PYTHON_EXE call :_python_consider "%%i"
     )
 )
-if not defined PYTHON_EXE set "PYTHON_EXE=python"
-"%PYTHON_EXE%" -c "import keyring;[print('  [+] removed '+u) for u in ('hf_token','elevenlabs_api_key') if keyring.get_password('VideoTranslatorAI',u) is not None and keyring.delete_password('VideoTranslatorAI',u) is None]" 2>nul
-if errorlevel 1 echo  [^^!] Could not reach the keyring. Remove them in Credential Manager if present.
+if defined PYTHON_EXE "%PYTHON_EXE%" -c "import sys; sys.exit(0 if (3,10) <= sys.version_info[:2] <= (3,13) else 1)" >nul 2>&1
+if errorlevel 1 set "PYTHON_EXE="
+if not defined PYTHON_EXE if exist "%ProgramFiles%\Python311\python.exe" set "PYTHON_EXE=%ProgramFiles%\Python311\python.exe"
+if defined PYTHON_EXE exit /b 0
+exit /b 1
+
+:: Windows Credential Manager entries of the app, under the names the keyring
+:: package gives them. cmdkey needs no Python, so this also works after the
+:: packages are gone. Only the entries of the current account can be reached.
+:remove_saved_keys
+echo  [*] Removing saved keys (HF token, ElevenLabs) for %USERNAME% ...
+for %%K in (VideoTranslatorAI hf_token@VideoTranslatorAI elevenlabs_api_key@VideoTranslatorAI) do cmdkey /delete:%%K >nul 2>&1
+cmdkey /list 2>nul | findstr /i "VideoTranslatorAI" >nul
 if errorlevel 1 (
-    call :logfile "Remove saved keys for %USERNAME%: keyring NOT reachable, check Credential Manager"
-) else (
+    echo  [+] Done.
     call :logfile "Remove saved keys for %USERNAME%: done"
+) else (
+    echo  [^^!] Some are still there: remove the VideoTranslatorAI entries in Credential Manager.
+    call :logfile "Remove saved keys for %USERNAME%: NOT all removed, check Credential Manager"
 )
-echo  [+] Done.
 exit /b 0
 
 :remove_python_packages_all
 echo  [*] Removing all Python AI packages ...
-where python >nul 2>&1
+call :uninst_find_python
 if errorlevel 1 (
-    echo  [^^!] python not found in PATH, skipping.
+    echo  [^^!] The Python of the app was not found, skipping.
     call :logfile "Remove Python AI packages: SKIPPED - python not found"
     exit /b 0
 )
-if not defined PYTHON_EXE (
-    for /f "tokens=*" %%i in ('where python 2^>nul') do (
-        if not defined PYTHON_EXE set "PYTHON_EXE=%%i"
-    )
-)
-if not defined PYTHON_EXE set "PYTHON_EXE=python"
-:: Bug C fix: silero-vad, keyring and dlib-bin are installed by
-:: :step_install_deps / :step_wav2lip but were missing here, leaving stale
-:: packages after a "Remove all Python AI packages" uninstall.
-call :pip_remove ^
-    coqui-tts transformers ^
-    torch torchaudio torchvision torchcodec ^
-    faster-whisper ctranslate2 ^
-    demucs ^
-    new-basicsr basicsr facexlib dlib dlib-bin ^
-    pyannote.audio ^
-    silero-vad keyring ^
-    mpv python-mpv ^
-    yt-dlp edge-tts deep-translator pydub pyloudnorm soundfile sacremoses sentencepiece
+call :pip_remove %PKG_ALL%
 call :logfile "Remove Python AI packages: pip uninstall finished, code %ERRORLEVEL%"
 echo  [+] Done.
 exit /b 0
@@ -1955,9 +2146,35 @@ exit /b 0
 :: "WARNING: Skipping basicsr as it is not installed" for each missing one.
 :: Names compare as pip normalizes them. ERRORLEVEL is pip's exit code, 0
 :: when none of them is installed.
+:: A package can be there twice: in the Python folder and in the folder of the
+:: user, where the app without admin rights updates yt-dlp. pip removes only
+:: the copy it sees first, so those names go to a second run. With
+:: VTAI_USER_SITE_ONLY only the copies in the folder of the user count.
 :pip_remove
-"%PYTHON_EXE%" -c "import re, subprocess, sys; from importlib import metadata; norm = lambda name: re.sub(r'[-_.]+', '-', name).lower(); have = {norm(dist.metadata.get('Name') or '') for dist in metadata.distributions()}; present = [name for name in sys.argv[1:] if norm(name) in have]; sys.exit(subprocess.call([sys.executable, '-m', 'pip', 'uninstall', '-y', *present]) if present else 0)" %*
+"%PYTHON_EXE%" -c "import os, re, site, subprocess, sys; from importlib import metadata; norm = lambda name: re.sub(r'[-_.]+', '-', name).lower(); where = {'path': [site.getusersitepackages()]} if os.environ.get('VTAI_USER_SITE_ONLY') else {}; have = [norm(dist.metadata.get('Name') or '') for dist in metadata.distributions(**where)]; present = [name for name in sys.argv[1:] if norm(name) in have]; twice = [name for name in present if have.count(norm(name)) > 1]; sys.exit(max([subprocess.call([sys.executable, '-m', 'pip', 'uninstall', '-y', *names]) for names in (present, twice) if names] or [0]))" %*
 exit /b
+
+:remove_user_site_packages
+echo  [*] Removing the app's packages from "%APPDATA%\Python" ...
+call :uninst_find_python
+if errorlevel 1 (
+    echo  [^^!] The Python of the app was not found, skipping.
+    call :logfile "Remove per-user Python packages: SKIPPED - python not found"
+    exit /b 0
+)
+set "VTAI_USER_SITE_ONLY=1"
+call :pip_remove %PKG_ALL%
+set "VTAI_USER_SITE_ONLY="
+call :logfile "Remove per-user Python packages for %USERNAME%: pip uninstall finished, code %ERRORLEVEL%"
+echo  [+] Done.
+exit /b 0
+
+:purge_pip_cache
+if not defined PYTHON_EXE exit /b 0
+echo  [*] Emptying the download cache of pip ...
+"%PYTHON_EXE%" -m pip cache purge
+call :logfile "Empty the pip cache of %USERNAME%: code %ERRORLEVEL%"
+exit /b 0
 
 :remove_python
 echo  [*] Uninstalling Python 3.11 ...

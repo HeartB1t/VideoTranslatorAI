@@ -189,6 +189,9 @@ python video_translator_gui.py video.mp4 --extract-audio --instrumental --audio-
 
 ```bash
 # Потрібен Python від 3.11 до 3.13 (PyTorch ще не має пакетів для 3.14): у дистрибутиві, де python3 це 3.14, використовуйте python3.13 у командах нижче
+# Системні пакети: ffmpeg для звуку й відео, git і компілятор C++ для Lip Sync, zstd для Ollama, rubberband-cli (необов'язково) для кращої зміни швидкості голосу
+sudo apt install python3-pip python3-tk python3-dev ffmpeg git build-essential zstd rubberband-cli  # Fedora: python3-pip python3-tkinter python3-devel ffmpeg-free git gcc-c++ zstd rubberband; Arch: python-pip tk ffmpeg git base-devel zstd rubberband; macOS: brew install ffmpeg git rubberband
+
 # Клонуйте репо
 git clone https://github.com/HeartB1t/VideoTranslatorAI.git
 cd VideoTranslatorAI
@@ -217,7 +220,7 @@ videotranslatorai --preflight
 
 > Для запуску з вихідного коду Python, Tkinter і pip мають бути вже встановлені. Автоматичне встановлення залежностей працює в графічному інтерфейсі; CLI повідомляє про відсутні залежності.
 
-> Під час першого запуску графічний інтерфейс виявляє будь-які відсутні пакети (faster-whisper, Demucs, Edge-TTS тощо) і автоматично встановлює їх, надсилаючи вихідні дані у вікно журналу. ffmpeg також встановлюється автоматично через `apt-get` / `dnf` / `pacman` (Linux) або завантажується з GitHub (Windows). Запущений із Python, який PyTorch не підтримує, застосунок сам перезапускається з підтримуваним Python, знайденим на ПК.
+> Під час першого запуску графічний інтерфейс виявляє будь-які відсутні пакети (faster-whisper, Demucs, Edge-TTS тощо) і автоматично встановлює їх, надсилаючи вихідні дані у вікно журналу. ffmpeg також встановлюється автоматично через `apt-get` / `dnf` / `pacman` / `zypper` (Linux) або завантажується з GitHub (Windows). Запущений із Python, який PyTorch не підтримує, застосунок сам перезапускається з підтримуваним Python, знайденим на ПК.
 
 > У заголовку відображається значок **Гравець**. Якщо libmpv або python-mpv відсутній, ліва панель повідомляє, чого не вистачає, і пропонує **Встановити програвач**: у Linux він використовує менеджер пакунків через pkexec (тоді `sudo -n`) і показує команду вручну, коли жодна з них не працює; у Windows він запитує перед завантаженням libmpv для поточного користувача (приблизно 32 МБ).
 
@@ -257,38 +260,28 @@ pip install --break-system-packages -r requirements.txt
 
 | Режим | Потрібен адміністратор | Область застосування |
 |------|----------------|-------|
-| **[1] Повне видалення - одним клацанням миші** | ✅ | Видаляє папку програми, ярлик на робочому столі та пункти меню Пуск, ffmpeg зі ШЛЯХУ комп’ютера, кеш моделі HF кожного користувача (Whisper/XTTS) і конфігурацію (`HF token`), а також усі пакети Python AI, встановлені інсталятором. Наприкінці він також запитує (увімкнути), чи видаляти **Python 3.11** і **Git for Windows** за допомогою рядків тихого видалення реєстру. Видалення Python 3.11 також прибирає пакети, які pip встановив для нього в папку поточного користувача (`%APPDATA%\Python\Python311`), якщо не залишається встановленим інший Python 3.11. |
-| **[2] Лише поточний користувач** | ❌ | Видаляє лише конфігурацію VTAI запущеного користувача, кеш HF/XTTS і застарілу інсталяцію для кожного користувача. **Залишає загальносистемну інсталяцію без змін**, щоб інші облікові записи Windows на ПК могли продовжувати використовувати програму. |
-| **[3] Custom - granular** | ✅ для системних елементів, ❌ для елементів користувача | Запит Y/N для кожної категорії: папка програми, ярлик, ШЛЯХ до комп’ютера, застарілі встановлення для кожного користувача, конфігурації/кеші для кожного користувача, потім згруповані пакети Python (TTS, стек PyTorch, Whisper+ctranslate2, Demucs, Wav2Lip deps, pyannote, конвеєрні утиліти) і, нарешті, додаткові утиліти Python 3.11 і Git. |
+| **[1] Повне видалення - одним клацанням миші** | ✅ | Видаляє папку програми, ярлики, ffmpeg програми з PATH і пакети Python програми; у кожного користувача видаляє налаштування, журнали, середовища виконання, тимчасові файли й моделі. Окремо запитує про кеш pip, **Python 3.11** (з усіма його пакетами), **Git for Windows** та **Ollama** (з її моделями). |
+| **[2] Лише поточний користувач** | ❌ | Видаляє те, що належить поточному користувачеві: налаштування, журнали, збережені ключі, середовища виконання, тимчасові файли, моделі й стару інсталяцію для користувача. Запитує про пакети програми у власній папці Python користувача. **Загальносистемна інсталяція залишається недоторканою** для інших облікових записів Windows. |
+| **[3] Custom - granular** | ✅ | Запитує Y/N щодо кожного пункту: папка програми, ярлики, PATH, старі інсталяції користувачів, налаштування, моделі, збережені ключі, кожна група пакетів Python, кеш pip, Python 3.11, Git і Ollama. |
 
-Кожен режим також видаляє те, що програма зберігає для користувача: налаштування й щоденні журнали (`%APPDATA%\VideoTranslatorAI`), дані програми із середовищами виконання плеєра, JavaScript і Wav2Lip (`%LOCALAPPDATA%\VideoTranslatorAI`), тимчасові файли реального часу (`%TEMP%\VideoTranslatorAI`), моделі MarianMT і збережені ключі (токен HF, ElevenLabs) з диспетчера облікових даних Windows. Ключі зберігаються окремо для кожного облікового запису Windows: кожен обліковий запис видаляє свої за допомогою `[2]`.
+Видаляються лише моделі цієї програми (Whisper, MarianMT, XTTS v2, Demucs, pyannote, Wav2Lip), навіть якщо їх перемістила змінна на кшталт `HF_HOME` чи `TORCH_HOME`; моделі інших програм залишаються. Налаштування й журнали містяться в `%APPDATA%\VideoTranslatorAI`, середовища виконання в `%LOCALAPPDATA%\VideoTranslatorAI`. Збережені ключі (токен HF, ElevenLabs) зберігаються в диспетчері облікових даних Windows окремо для кожного облікового запису: кожен видаляє свої за допомогою `[2]`.
 
-**Ніколи не видаляється автоматично:** Інструменти збірки Visual Studio C++ (якщо є в попередніх версіях) і середовище виконання Microsoft Visual C++, яке використовують інші програми. Використовуйте *Програми та функції* в налаштуваннях Windows, щоб за бажання видалити їх вручну. Журнал інсталяції `%USERPROFILE%\VideoTranslatorAI-setup.log` зберігається навмисно.
+**Залишається на місці:** ваші відео й субтитри, а також те, чим користуються інші програми: `numpy`, `requests`, `tqdm` і пакети, які pip додав заради видалених, середовище виконання Microsoft Visual C++ та Visual Studio Build Tools. Журнал інсталяції `%USERPROFILE%\VideoTranslatorAI-setup.log` зберігається навмисно.
 
 ### Linux / macOS
 
-Немає спеціального видалення - видаліть вручну:
+`uninstall_linux.sh` показує, що програма встановила або завантажила, з розмірами, і запитує перед кожною групою. Скрипт ніколи не використовує sudo.
 
 ```bash
-# Пакети Python, встановлені програмою автоматичного встановлення графічного інтерфейсу
-pip uninstall -y faster-whisper demucs soundfile edge-tts deep-translator pydub \
-    yt-dlp pyloudnorm sentencepiece sacremoses pyannote.audio torchcodec \
-    coqui-tts transformers torch torchaudio torchvision new-basicsr basicsr facexlib dlib ctranslate2 mpv
-
-# Дані користувача та кеші моделей
-rm -rf ~/.cache/huggingface/hub/models--*whisper*
-rm -rf ~/.cache/huggingface/hub/models--*XTTS* ~/.cache/huggingface/hub/models--*coqui*
-rm -rf ~/.cache/huggingface/hub/models--*pyannote*
-rm -rf ~/.local/share/tts ~/.local/share/wav2lip ~/.cache/wav2lip
-rm -rf ~/.config/videotranslatorai          # конфігурація (теми, порядок панелей, налаштування)
-rm -rf ~/.local/share/fonts/VideoTranslatorAI   # шрифти скінів
-rm -rf ~/.cache/huggingface/hub/models--Helsinki-NLP--opus-mt*   # моделі перекладу MarianMT
-rm -rf ~/.local/share/VideoTranslatorAI                          # дані програми (середовище JavaScript для yt-dlp)
-rm -rf "${TMPDIR:-/tmp}/VideoTranslatorAI"                       # тимчасові файли реального часу
-# збережені ключі (токен HF, ElevenLabs)
-python3 -c "import keyring; [keyring.delete_password('VideoTranslatorAI', u) for u in ('hf_token', 'elevenlabs_api_key') if keyring.get_password('VideoTranslatorAI', u)]"
-rm -f  ~/.videotranslatorai_config.json     # застаріла конфігурація версій <= 1.9, якщо є
+cd VideoTranslatorAI
+bash uninstall_linux.sh --dry-run          # лише показати список
+bash uninstall_linux.sh                    # запитувати перед кожною групою
+bash uninstall_linux.sh --python ~/venv    # якщо програма працює в іншому Python або у віртуальному середовищі
 ```
+
+Групи: збережені ключі, налаштування й журнали, моделі цієї програми, середовище JavaScript зі шрифтами й тимчасовими файлами, Ollama, якщо її встановила програма (про її моделі є окреме запитання), і пакети Python. `--yes` відповідає «так» на все, крім моделей Ollama. Папки, переміщені змінними на кшталт `HF_HOME` чи `XDG_CACHE_HOME`, враховуються; за символічними посиланнями скрипт не переходить.
+
+**Залишається на місці:** ваші відео, субтитри й вихідна папка, моделі інших програм, `numpy`, `requests`, `tqdm` і пакети, які pip додав заради видалених. Для системних пакетів, як-от ffmpeg і libmpv, скрипт друкує команду. Папку програми видаліть останньою.
 
 ## Використання
 

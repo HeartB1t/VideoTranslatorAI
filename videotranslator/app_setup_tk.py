@@ -155,55 +155,28 @@ class SetupMixin:
         _g.threading.Thread(target=do, daemon=True).start()
 
     def _install_ffmpeg_linux(self) -> bool:
-        # Detect package manager
-        for mgr, update_cmd, install_cmd in [
-            ("apt-get", ["apt-get", "update"], ["apt-get", "install", "-y", "ffmpeg"]),
-            ("dnf",     ["dnf",     "makecache"], ["dnf", "install", "-y", "ffmpeg"]),
-            ("pacman",  ["pacman",  "-Sy"],     ["pacman", "-S", "--noconfirm", "ffmpeg"]),
-        ]:
-            if not _g.shutil.which(mgr):
-                continue
-            # Try pkexec first (graphical sudo), fall back to sudo
-            for prefix in (["pkexec"], ["sudo", "-n"], ["sudo"]):
-                # Step 1: update package cache
-                update = prefix + update_cmd
-                self.after(0, self._log_write, f"    Running: {' '.join(update)}\n")
-                with _g.subprocess.Popen(
-                    update, stdout=_g.subprocess.PIPE, stderr=_g.subprocess.STDOUT,
-                    stdin=_g.subprocess.DEVNULL, text=True,
-                    encoding="utf-8", errors="replace",
-                ) as proc:
-                    try:
-                        for line in proc.stdout:
-                            line = line.rstrip()
-                            if line:
-                                self.after(0, self._log_write, f"    {line}\n")
-                        proc.wait()
-                    except Exception:
-                        proc.kill(); proc.wait()
-                    rc_update = proc.returncode
-                if rc_update != 0:
-                    continue  # try next prefix (stdout already closed by context manager)
-                # Step 2: install ffmpeg
-                full_cmd = prefix + install_cmd
-                self.after(0, self._log_write, f"    Running: {' '.join(full_cmd)}\n")
-                with _g.subprocess.Popen(
-                    full_cmd, stdout=_g.subprocess.PIPE, stderr=_g.subprocess.STDOUT,
-                    stdin=_g.subprocess.DEVNULL, text=True,
-                    encoding="utf-8", errors="replace",
-                ) as proc:
-                    try:
-                        for line in proc.stdout:
-                            line = line.rstrip()
-                            if line:
-                                self.after(0, self._log_write, f"    {line}\n")
-                        proc.wait()
-                    except Exception:
-                        proc.kill(); proc.wait()
-                    rc_install = proc.returncode
-                if rc_install == 0:
-                    return True
-        return False
+        """Linux and macOS: ffmpeg from the package manager."""
+        packages = _g._system_packages
+
+        def log(line: str) -> None:
+            self.after(0, self._log_write, line + "\n")
+
+        def runner(cmd) -> int:
+            return packages.run_streaming(cmd, log=log)
+
+        if _g.sys.platform == "darwin":
+            return bool(_g.shutil.which("brew")) and runner(["brew", "install", "ffmpeg"]) == 0
+        manager = packages.detect_manager(_g.shutil.which)
+        if manager is None:
+            return False
+        # Fedora has ffmpeg-free, RPM Fusion ffmpeg: the file name finds either.
+        names = ["/usr/bin/ffmpeg", "/usr/bin/ffprobe"] if manager == "dnf" else ["ffmpeg"]
+        is_root = hasattr(_g.os, "geteuid") and _g.os.geteuid() == 0
+        prefixes = packages.privilege_prefixes(_g.shutil.which, is_root=is_root)
+        if not is_root and _g.shutil.which("sudo"):
+            prefixes.append(["sudo"])       # started from a terminal, it can ask there
+        return any(packages.run_plan(packages.build_install_plan(manager, names, prefix),
+                                     runner=runner, log=log) for prefix in prefixes)
 
     def _install_ffmpeg_windows(self) -> bool:
         import hashlib
@@ -296,6 +269,7 @@ class SetupMixin:
             self._log_write(
                 "[✗] Could not install ffmpeg automatically.\n"
                 "    Linux:   sudo apt install ffmpeg\n"
+                "    macOS:   brew install ffmpeg\n"
                 "    Windows: https://ffmpeg.org/download.html\n"
             )
         # Chain: install pending Python packages now that ffmpeg is done
@@ -331,13 +305,14 @@ class SetupMixin:
             )
             _g._register_subprocess(proc)
             ok = True
-            # 10-minute ceiling: covers large Torch wheels on slow mirrors
-            # without letting the GUI freeze forever if pip stalls.
+            # One-hour ceiling: on Linux the first install downloads about 3 GB
+            # (PyTorch and its CUDA libraries), which takes more than 10 minutes
+            # below 40 Mbit/s; the GUI still never waits forever if pip stalls.
             # NB: proc.wait(timeout=…) does not fire if pip stalls without
             # closing stdout, because the for-loop on proc.stdout blocks there.
             # A Timer that kills the process guarantees the unblock (the
             # stdout iterator raises or returns EOF as soon as the process dies).
-            PIP_TIMEOUT = 600
+            PIP_TIMEOUT = 3600
             timed_out = {"fired": False}
 
             def _on_timeout():

@@ -189,6 +189,9 @@ Langkah demi langkah, tanpa perlu baris perintah. Diuji pada PC Windows 11 yang 
 
 ```bash
 # Diperlukan Python 3.11 sampai 3.13 (PyTorch belum punya paket untuk 3.14): pada distribusi yang python3-nya 3.14, gunakan python3.13 pada perintah di bawah
+# Paket sistem: ffmpeg untuk audio dan video, git dan kompiler C++ untuk Lip Sync, zstd untuk Ollama, rubberband-cli (opsional) untuk mengubah kecepatan suara dengan lebih baik
+sudo apt install python3-pip python3-tk python3-dev ffmpeg git build-essential zstd rubberband-cli  # Fedora: python3-pip python3-tkinter python3-devel ffmpeg-free git gcc-c++ zstd rubberband; Arch: python-pip tk ffmpeg git base-devel zstd rubberband; macOS: brew install ffmpeg git rubberband
+
 # Kloning reponya
 git clone https://github.com/HeartB1t/VideoTranslatorAI.git
 cd VideoTranslatorAI
@@ -217,7 +220,7 @@ videotranslatorai --preflight
 
 > Untuk menjalankan dari kode sumber, Python, Tkinter, dan pip harus sudah terpasang. Instalasi dependensi otomatis berjalan di GUI; CLI melaporkan dependensi yang belum tersedia.
 
-> Pada peluncuran pertama GUI mendeteksi paket yang hilang (faster-whisper, Demucs, Edge-TTS, dll.) dan menginstalnya secara otomatis, mengalirkan output ke jendela log. ffmpeg juga diinstal secara otomatis melalui `apt-get` / `dnf` / `pacman` (Linux) atau diunduh dari GitHub (Windows). Jika dijalankan dengan Python yang tidak didukung PyTorch, aplikasi memulai ulang sendiri dengan Python yang didukung yang ditemukan di PC.
+> Pada peluncuran pertama GUI mendeteksi paket yang hilang (faster-whisper, Demucs, Edge-TTS, dll.) dan menginstalnya secara otomatis, mengalirkan output ke jendela log. ffmpeg juga diinstal secara otomatis melalui `apt-get` / `dnf` / `pacman` / `zypper` (Linux) atau diunduh dari GitHub (Windows). Jika dijalankan dengan Python yang tidak didukung PyTorch, aplikasi memulai ulang sendiri dengan Python yang didukung yang ditemukan di PC.
 
 > Header menunjukkan lencana **Pemain**. Ketika libmpv atau python-mpv tidak ada, panel kiri menunjukkan apa yang hilang dan menawarkan **Instal pemutar**: di Linux ia menggunakan manajer paket melalui pkexec (kemudian `sudo -n`) dan menampilkan perintah manual ketika tidak ada yang berfungsi; di Windows ia menanyakan sebelum mengunduh libmpv untuk pengguna saat ini (sekitar 32 MB).
 
@@ -257,38 +260,28 @@ Jalankan `setup_windows.bat` (klik kanan → **Run as administrator**) dan pilih
 
 | Modus | Dibutuhkan Admin | Ruang lingkup |
 |------|----------------|-------|
-| **[1] Pencopotan pemasangan penuh - satu klik** | ✅ | Menghapus folder aplikasi, pintasan Desktop dan entri Start Menu, ffmpeg dari PATH mesin, cache model HF setiap pengguna (Whisper/XTTS) dan konfigurasi (`HF token`), dan semua paket Python AI yang diinstal oleh penginstal. Pada akhirnya ia juga menanyakan (ikut serta) apakah akan menghapus secara diam-diam **Python 3.11** dan **Git for Windows** melalui string pencopotan diam-diam registri mereka. Menghapus Python 3.11 juga menghapus paket yang dipasang pip untuknya di folder pengguna saat ini (`%APPDATA%\Python\Python311`), kecuali masih ada Python 3.11 lain yang terpasang. |
-| **[2] Khusus pengguna saat ini** | ❌ | Hanya menghapus konfigurasi VTAI pengguna yang sedang berjalan, cache HF/XTTS, dan instalasi lama per pengguna. **Membiarkan penginstalan seluruh sistem tetap utuh** sehingga akun Windows lain di PC dapat tetap menggunakan aplikasi. |
-| **[3] Khusus - terperinci** | ✅ untuk item sistem, ❌ untuk item pengguna | Y/N prompt untuk setiap kategori: folder aplikasi, pintasan, PATH mesin, instalasi lama per pengguna, konfigurasi/cache per pengguna, lalu mengelompokkan paket Python (TTS, tumpukan PyTorch, Whisper+ctranslate2, Demucs, Wav2Lip deps, pyannote, utilitas pipa), dan terakhir opsional Python 3.11 dan Git. |
+| **[1] Pencopotan pemasangan penuh - satu klik** | ✅ | Menghapus folder aplikasi, pintasan, ffmpeg milik aplikasi dari PATH, dan paket Python aplikasi; untuk setiap pengguna juga menghapus konfigurasi, log, runtime, berkas sementara, dan model. Ada pertanyaan terpisah untuk cache pip, **Python 3.11** (beserta semua paketnya), **Git for Windows**, dan **Ollama** (beserta modelnya). |
+| **[2] Khusus pengguna saat ini** | ❌ | Menghapus apa yang dimiliki pengguna saat ini: konfigurasi, log, kunci tersimpan, runtime, berkas sementara, model, dan instalasi lama per pengguna. Menanyakan paket aplikasi di folder Python milik pengguna. **Instalasi seluruh sistem tetap utuh** untuk akun Windows lainnya. |
+| **[3] Khusus - terperinci** | ✅ | Menanyakan Y/N untuk setiap item: folder aplikasi, pintasan, PATH, instalasi lama per pengguna, konfigurasi, model, kunci tersimpan, setiap grup paket Python, cache pip, Python 3.11, Git, dan Ollama. |
 
-Setiap mode juga menghapus apa yang disimpan program untuk pengguna: konfigurasi dan log harian (`%APPDATA%\VideoTranslatorAI`), data program beserta runtime pemutar, JavaScript, dan Wav2Lip (`%LOCALAPPDATA%\VideoTranslatorAI`), berkas sementara waktu nyata (`%TEMP%\VideoTranslatorAI`), model MarianMT, serta kunci tersimpan (token HF, ElevenLabs) dari Credential Manager Windows. Kunci disimpan per akun Windows: setiap akun menghapus kuncinya sendiri dengan `[2]`.
+Hanya model milik aplikasi ini yang dihapus (Whisper, MarianMT, XTTS v2, Demucs, pyannote, Wav2Lip), juga bila variabel seperti `HF_HOME` atau `TORCH_HOME` memindahkannya; model program lain tetap ada. Konfigurasi dan log ada di `%APPDATA%\VideoTranslatorAI`, runtime di `%LOCALAPPDATA%\VideoTranslatorAI`. Kunci tersimpan (token HF, ElevenLabs) ada di Credential Manager Windows, terpisah untuk tiap akun: setiap akun menghapus miliknya sendiri dengan `[2]`.
 
-**Tidak pernah dihapus secara otomatis:** Visual Studio C++ Build Tools (jika ada dari proses yang lebih lama) dan runtime Microsoft Visual C++, yang digunakan bersama oleh program lain. Gunakan *Aplikasi dan fitur* di Pengaturan Windows untuk menghapusnya secara manual jika diinginkan. Log pemasangan `%USERPROFILE%\VideoTranslatorAI-setup.log` sengaja dipertahankan.
+**Tetap di tempatnya:** video dan subtitle Anda, serta yang dipakai bersama program lain: `numpy`, `requests`, `tqdm` dan paket yang ditambahkan pip untuk paket yang dihapus, runtime Microsoft Visual C++, dan Visual Studio Build Tools. Log pemasangan `%USERPROFILE%\VideoTranslatorAI-setup.log` sengaja dipertahankan.
 
 ### Linux/macOS
 
-Tidak ada uninstaller khusus - hapus secara manual:
+`uninstall_linux.sh` menampilkan apa yang dipasang atau diunduh aplikasi beserta ukurannya, dan bertanya sebelum setiap grup. Skrip ini tidak pernah memakai sudo.
 
 ```bash
-# Paket Python diinstal oleh penginstal otomatis GUI
-pip uninstall -y faster-whisper demucs soundfile edge-tts deep-translator pydub \
-    yt-dlp pyloudnorm sentencepiece sacremoses pyannote.audio torchcodec \
-    coqui-tts transformers torch torchaudio torchvision new-basicsr basicsr facexlib dlib ctranslate2 mpv
-
-# Data pengguna dan cache model
-rm -rf ~/.cache/huggingface/hub/models--*whisper*
-rm -rf ~/.cache/huggingface/hub/models--*XTTS* ~/.cache/huggingface/hub/models--*coqui*
-rm -rf ~/.cache/huggingface/hub/models--*pyannote*
-rm -rf ~/.local/share/tts ~/.local/share/wav2lip ~/.cache/wav2lip
-rm -rf ~/.config/videotranslatorai          # config (tema, urutan panel, pengaturan)
-rm -rf ~/.local/share/fonts/VideoTranslatorAI   # font untuk skin
-rm -rf ~/.cache/huggingface/hub/models--Helsinki-NLP--opus-mt*   # model terjemahan MarianMT
-rm -rf ~/.local/share/VideoTranslatorAI                          # data program (runtime JavaScript untuk yt-dlp)
-rm -rf "${TMPDIR:-/tmp}/VideoTranslatorAI"                       # berkas sementara waktu nyata
-# kunci tersimpan (token HF, ElevenLabs)
-python3 -c "import keyring; [keyring.delete_password('VideoTranslatorAI', u) for u in ('hf_token', 'elevenlabs_api_key') if keyring.get_password('VideoTranslatorAI', u)]"
-rm -f  ~/.videotranslatorai_config.json     # konfigurasi lama versi <= 1.9, jika ada
+cd VideoTranslatorAI
+bash uninstall_linux.sh --dry-run          # hanya menampilkan daftar
+bash uninstall_linux.sh                    # bertanya sebelum setiap grup
+bash uninstall_linux.sh --python ~/venv    # jika aplikasi berjalan dengan Python lain atau di lingkungan virtual
 ```
+
+Grupnya: kunci tersimpan, pengaturan dan log, model milik aplikasi ini, runtime JavaScript beserta font dan berkas sementara, Ollama jika dipasang oleh aplikasi (modelnya ditanyakan terpisah), dan paket Python. `--yes` menjawab ya untuk semuanya kecuali model Ollama. Folder yang dipindahkan oleh variabel seperti `HF_HOME` atau `XDG_CACHE_HOME` ikut disertakan; tautan simbolis tidak diikuti.
+
+**Tetap di tempatnya:** video, subtitle, dan folder keluaran Anda, model program lain, `numpy`, `requests`, `tqdm`, dan paket yang ditambahkan pip untuk paket yang dihapus. Untuk paket sistem seperti ffmpeg dan libmpv, skrip menampilkan perintah yang perlu dijalankan. Hapus folder program paling akhir.
 
 ## Penggunaan
 

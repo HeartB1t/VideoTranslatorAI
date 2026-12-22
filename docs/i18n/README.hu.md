@@ -189,6 +189,9 @@ Lépésről lépésre, parancssor nélkül. Tiszta Windows 11 gépen tesztelve.
 
 ```bash
 # Python 3.11 és 3.13 között szükséges (a PyTorch még nem ad csomagot 3.14-hez): ha a disztribúció python3-a 3.14, az alábbi parancsokban python3.13-at használjon
+# Rendszercsomagok: ffmpeg a hanghoz és videóhoz, git és C++ fordító a Lip Synchez, zstd az Ollamához, rubberband-cli (nem kötelező) a beszédtempó jobb módosításához
+sudo apt install python3-pip python3-tk python3-dev ffmpeg git build-essential zstd rubberband-cli  # Fedora: python3-pip python3-tkinter python3-devel ffmpeg-free git gcc-c++ zstd rubberband; Arch: python-pip tk ffmpeg git base-devel zstd rubberband; macOS: brew install ffmpeg git rubberband
+
 # A repo klónozása
 git clone https://github.com/HeartB1t/VideoTranslatorAI.git
 cd VideoTranslatorAI
@@ -217,7 +220,7 @@ videotranslatorai --preflight
 
 > A forráskódból való indításhoz a Python, a Tkinter és a pip már legyen telepítve. A függőségek automatikus telepítése a grafikus felületen működik; a CLI jelzi a hiányzó függőségeket.
 
-> Az első indításkor a grafikus felület észleli a hiányzó csomagokat (faster-whisper, Demucs, Edge-TTS stb.), és automatikusan telepíti őket, és a kimenetet a naplóablakba továbbítja. Az ffmpeg szintén automatikusan települ a `apt-get` / `dnf` / `pacman` (Linux) keresztül, vagy letölthető a GitHubról (Windows). Ha olyan Pythonnal indul, amelyet a PyTorch nem támogat, az alkalmazás magától újraindul a gépen talált támogatott Pythonnal.
+> Az első indításkor a grafikus felület észleli a hiányzó csomagokat (faster-whisper, Demucs, Edge-TTS stb.), és automatikusan telepíti őket, és a kimenetet a naplóablakba továbbítja. Az ffmpeg szintén automatikusan települ a `apt-get` / `dnf` / `pacman` / `zypper` (Linux) keresztül, vagy letölthető a GitHubról (Windows). Ha olyan Pythonnal indul, amelyet a PyTorch nem támogat, az alkalmazás magától újraindul a gépen talált támogatott Pythonnal.
 
 > A fejlécben egy **Játékos** jelvény látható. Ha hiányzik a libmpv vagy a python-mpv, a bal oldali ablaktáblában megjelenik, hogy mi hiányzik, és felajánlja a **Lejátszó telepítése** lehetőséget: Linuxon a csomagkezelőt használja a pkexecen keresztül (akkor `sudo -n`), és a kézi parancsot mutatja, ha egyik sem működik; Windowson rákérdez, mielőtt letölti a libmpv-t az aktuális felhasználóhoz (kb. 32 MB).
 
@@ -257,38 +260,28 @@ Futtassa a `setup_windows.bat`-t (jobb gombbal kattintson → **Futtatás rendsz
 
 | mód | Admin szükséges | Hatály |
 |------|----------------|-------|
-| **[1] Teljes eltávolítás - egy kattintás** | ✅ | Eltávolítja az alkalmazásmappát, az asztali parancsikont és a Start menü bejegyzéseit, az ffmpeg-et a gép PATH-járól, minden felhasználó HF-modell gyorsítótárát (Whisper/XTTS) és konfigurációját (`HF token`), valamint a telepítő által telepített összes Python AI-csomagot. A végén azt is megkérdezi (feliratkozás), hogy csendesen távolítsa-e el a **Python 3.11** és **Git for Windows** rendszerleíró adatbázis csendes eltávolítási karakterláncain keresztül. A Python 3.11 eltávolítása a pip által hozzá az aktuális felhasználó mappájába telepített csomagokat (`%APPDATA%\Python\Python311`) is törli, hacsak nem marad telepítve egy másik Python 3.11. |
-| **[2] Csak jelenlegi felhasználó** | ❌ | Csak a futó felhasználó VTAI konfigurációját, HF/XTTS gyorsítótárát és a régi felhasználónkénti telepítést távolítja el. **Érintetlenül hagyja a rendszerszintű telepítést**, így a számítógépen lévő többi Windows-fiók továbbra is használhatja az alkalmazást. |
-| **[3] Egyéni - szemcsés** | ✅ rendszerelemekhez, ❌ felhasználói elemekhez | Y/N-kérdés minden kategóriához: alkalmazásmappa, parancsikon, rendszerszintű PATH, régi felhasználónkénti telepítések, felhasználói beállítások és gyorsítótárak, majd Python-csomagcsoportok (TTS, PyTorch, Whisper+ctranslate2, Demucs, Wav2Lip-függőségek, pyannote és a feldolgozási folyamat segédprogramjai), végül a Python 3.11 és a Git opcionális eltávolítása. |
+| **[1] Teljes eltávolítás - egy kattintás** | ✅ | Eltávolítja az alkalmazás mappáját, a parancsikonokat, az alkalmazás ffmpeg-jét a PATH-ból és az alkalmazás Python-csomagjait; minden felhasználónál törli a beállításokat, a naplókat, a futtatókörnyezeteket, az ideiglenes fájlokat és a modelleket. Külön kérdez a pip gyorsítótáráról, a **Python 3.11**-ről (az összes csomagjával), a **Git for Windows** programról és az **Ollama** programról (a modelljeivel). |
+| **[2] Csak jelenlegi felhasználó** | ❌ | Azt távolítja el, ami az aktuális felhasználóé: beállítások, naplók, mentett kulcsok, futtatókörnyezetek, ideiglenes fájlok, modellek és a régi felhasználói telepítés. Rákérdez az alkalmazás csomagjaira a felhasználó saját Python-mappájában. **A rendszerszintű telepítést érintetlenül hagyja** a többi Windows-fiók számára. |
+| **[3] Egyéni - szemcsés** | ✅ | Minden tételnél Y/N kérdést tesz fel: alkalmazásmappa, parancsikonok, PATH, régi felhasználói telepítések, beállítások, modellek, mentett kulcsok, a Python-csomagok minden csoportja, a pip gyorsítótára, Python 3.11, Git és Ollama. |
 
-Minden mód azt is eltávolítja, amit a program a felhasználónak megőriz: a beállításokat és a napi naplókat (`%APPDATA%\VideoTranslatorAI`), a program adatait a lejátszó, a JavaScript és a Wav2Lip futtatókörnyezetével (`%LOCALAPPDATA%\VideoTranslatorAI`), a valós idejű mód ideiglenes fájljait (`%TEMP%\VideoTranslatorAI`), a MarianMT-modelleket és a mentett kulcsokat (HF-token, ElevenLabs) a Windows Hitelesítőadat-kezelőből. A kulcsok Windows-fiókonként tárolódnak: minden fiók a sajátjait a `[2]` móddal törli.
+Csak ennek az alkalmazásnak a modelljei törlődnek (Whisper, MarianMT, XTTS v2, Demucs, pyannote, Wav2Lip), akkor is, ha egy változó, például a `HF_HOME` vagy a `TORCH_HOME` áthelyezte őket; más programok modelljei megmaradnak. A beállítások és a naplók itt vannak: `%APPDATA%\VideoTranslatorAI`, a futtatókörnyezetek pedig itt: `%LOCALAPPDATA%\VideoTranslatorAI`. A mentett kulcsok (HF-token, ElevenLabs) a Windows Hitelesítőadat-kezelőben vannak, fiókonként külön: minden fiók a sajátjait törli a `[2]` móddal.
 
-**Soha nem távolítják el automatikusan:** Visual Studio C++ Build Tools (ha van régebbi futtatásokból) és a Microsoft Visual C++ futtatókörnyezet, amelyet más programok is használnak. Használja az *Alkalmazások és szolgáltatások* menüpontot a Windows beállításaiban, ha kézzel szeretné eltávolítani őket. A `%USERPROFILE%\VideoTranslatorAI-setup.log` telepítési napló szándékosan megmarad.
+**A helyén marad:** a videóid és a felirataid, valamint amit más programok is használnak: `numpy`, `requests`, `tqdm` és a csomagok, amelyeket a pip az eltávolítottakhoz telepített, a Microsoft Visual C++ futtatókörnyezet és a Visual Studio Build Tools. A `%USERPROFILE%\VideoTranslatorAI-setup.log` telepítési napló szándékosan megmarad.
 
 ### Linux / macOS
 
-Nincs dedikált eltávolító - távolítsa el manuálisan:
+Az `uninstall_linux.sh` mérettel együtt felsorolja, mit telepített vagy töltött le az alkalmazás, és minden csoport előtt kérdez. Soha nem használ sudo-t.
 
 ```bash
-# A grafikus felhasználói felület automatikus telepítője által telepített Python-csomagok
-pip uninstall -y faster-whisper demucs soundfile edge-tts deep-translator pydub \
-    yt-dlp pyloudnorm sentencepiece sacremoses pyannote.audio torchcodec \
-    coqui-tts transformers torch torchaudio torchvision new-basicsr basicsr facexlib dlib ctranslate2 mpv
-
-# Felhasználói adatok és modell gyorsítótárak
-rm -rf ~/.cache/huggingface/hub/models--*whisper*
-rm -rf ~/.cache/huggingface/hub/models--*XTTS* ~/.cache/huggingface/hub/models--*coqui*
-rm -rf ~/.cache/huggingface/hub/models--*pyannote*
-rm -rf ~/.local/share/tts ~/.local/share/wav2lip ~/.cache/wav2lip
-rm -rf ~/.config/videotranslatorai          # konfiguráció (témák, panelek sorrendje, beállítások)
-rm -rf ~/.local/share/fonts/VideoTranslatorAI   # a skinek betűtípusai
-rm -rf ~/.cache/huggingface/hub/models--Helsinki-NLP--opus-mt*   # MarianMT fordítási modellek
-rm -rf ~/.local/share/VideoTranslatorAI                          # programadatok (JavaScript-futtatókörnyezet a yt-dlp-hez)
-rm -rf "${TMPDIR:-/tmp}/VideoTranslatorAI"                       # a valós idejű mód ideiglenes fájljai
-# mentett kulcsok (HF-token, ElevenLabs)
-python3 -c "import keyring; [keyring.delete_password('VideoTranslatorAI', u) for u in ('hf_token', 'elevenlabs_api_key') if keyring.get_password('VideoTranslatorAI', u)]"
-rm -f  ~/.videotranslatorai_config.json     # <= 1.9-es verziók örökölt konfigurációja, ha van
+cd VideoTranslatorAI
+bash uninstall_linux.sh --dry-run          # csak a listát mutatja
+bash uninstall_linux.sh                    # minden csoport előtt kérdez
+bash uninstall_linux.sh --python ~/venv    # ha az alkalmazás másik Pythonnal vagy virtuális környezetben fut
 ```
+
+A csoportok: mentett kulcsok, beállítások és naplók, az alkalmazás modelljei, a JavaScript-futtatókörnyezet a betűtípusokkal és az ideiglenes fájlokkal, az Ollama, ha az alkalmazás telepítette (a modelljeire külön kérdez), és a Python-csomagok. A `--yes` mindenre igennel felel, kivéve az Ollama modelljeit. A `HF_HOME`, `XDG_CACHE_HOME` és hasonló változókkal áthelyezett mappákat is megtalálja; a szimbolikus hivatkozásokat nem követi.
+
+**A helyén marad:** a videóid, a felirataid és a kimeneti mappa, más programok modelljei, `numpy`, `requests`, `tqdm` és a csomagok, amelyeket a pip az eltávolítottakhoz telepített. A rendszercsomagokhoz, például az ffmpeghez és a libmpv-hez kiírja a futtatandó parancsot. A program mappáját töröld utoljára.
 
 ## Használat
 

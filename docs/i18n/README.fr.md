@@ -189,6 +189,9 @@ Le pipeline utilise cinq composants accélérés par GPU (faster-whisper, Demucs
 
 ```bash
 # Python 3.11 à 3.13 requis (PyTorch n'a pas encore de paquets pour 3.14) : sur une distribution dont python3 est 3.14, utilisez python3.13 dans les commandes ci-dessous
+# Paquets du système : ffmpeg pour l'audio et la vidéo, git et un compilateur C++ pour Lip Sync, zstd pour Ollama, rubberband-cli (facultatif) pour mieux changer la vitesse de la voix
+sudo apt install python3-pip python3-tk python3-dev ffmpeg git build-essential zstd rubberband-cli  # Fedora: python3-pip python3-tkinter python3-devel ffmpeg-free git gcc-c++ zstd rubberband; Arch: python-pip tk ffmpeg git base-devel zstd rubberband; macOS: brew install ffmpeg git rubberband
+
 # Cloner le dépôt
 git clone https://github.com/HeartB1t/VideoTranslatorAI.git
 cd VideoTranslatorAI
@@ -217,7 +220,7 @@ videotranslatorai --preflight
 
 > Pour démarrer depuis les sources, Python, Tkinter et pip doivent déjà être installés. L’installation automatique des dépendances se fait dans l’interface graphique ; la CLI signale les dépendances manquantes.
 
-> Au premier lancement, l'interface graphique détecte tous les packages manquants (faster-whisper, Demucs, Edge-TTS, etc.) et les installe automatiquement, en diffusant la sortie dans la fenêtre de journal. ffmpeg est également installé automatiquement via `apt-get` / `dnf` / `pacman` (Linux) ou téléchargé depuis GitHub (Windows). Lancée avec un Python que PyTorch ne prend pas en charge, l'application redémarre d'elle-même avec un Python pris en charge trouvé sur le PC.
+> Au premier lancement, l'interface graphique détecte tous les packages manquants (faster-whisper, Demucs, Edge-TTS, etc.) et les installe automatiquement, en diffusant la sortie dans la fenêtre de journal. ffmpeg est également installé automatiquement via `apt-get` / `dnf` / `pacman` / `zypper` (Linux) ou téléchargé depuis GitHub (Windows). Lancée avec un Python que PyTorch ne prend pas en charge, l'application redémarre d'elle-même avec un Python pris en charge trouvé sur le PC.
 
 > L'en-tête affiche un badge **Joueur**. Lorsque libmpv ou python-mpv est manquant, le volet de gauche indique ce qui manque et propose **Installer le lecteur** : sous Linux, il utilise le gestionnaire de paquets via pkexec (puis `sudo -n`) et affiche la commande manuelle lorsque ni l'un ni l'autre ne fonctionne ; sous Windows, il demande avant de télécharger libmpv pour l'utilisateur actuel (environ 32 Mo).
 
@@ -257,38 +260,28 @@ Exécutez `setup_windows.bat` (clic droit → **Exécuter en tant qu'administrat
 
 | Mode | Administrateur requis | Portée |
 |------|----------------|-------|
-| **[1] Désinstallation complète - un clic** | ✅ | Supprime le dossier de l'application, le raccourci du Bureau et les entrées du menu Démarrer, ffmpeg du PATH de la machine, le cache de modèle HF de chaque utilisateur (Whisper/XTTS) et la configuration (`HF token`), ainsi que tous les packages Python AI installés par le programme d'installation. À la fin, il demande également (opt-in) s'il faut désinstaller silencieusement **Python 3.11** et **Git for Windows** via leurs chaînes de désinstallation silencieuse de registre. La désinstallation de Python 3.11 supprime aussi les packages que pip a installés pour lui dans le dossier de l'utilisateur actuel (`%APPDATA%\Python\Python311`), sauf si un autre Python 3.11 reste installé. |
-| **[2] Utilisateur actuel uniquement** | ❌ | Supprime uniquement la configuration VTAI de l'utilisateur en cours d'exécution, le cache HF/XTTS et l'installation héritée par utilisateur. **Laisse l'installation à l'échelle du système intacte** afin que les autres comptes Windows sur le PC puissent continuer à utiliser l'application. |
-| **[3] Personnalisé - granulaire** | ✅ pour les éléments système, ❌ pour les éléments utilisateur | Invite O/N pour chaque catégorie : dossier d'application, raccourci, CHEMIN de la machine, installations héritées par utilisateur, configurations/caches par utilisateur, puis packages Python regroupés (TTS, pile PyTorch, Whisper+ctranslate2, Demucs, dépôts Wav2Lip, pyannote, utilitaires de pipeline), et enfin Python 3.11 et Git en option. |
+| **[1] Désinstallation complète - un clic** | ✅ | Supprime le dossier de l'application, les raccourcis, le ffmpeg de l'application du PATH et ses packages Python ; pour chaque utilisateur, supprime la configuration, les journaux, les runtimes, les fichiers temporaires et les modèles. Une question séparée est posée pour le cache de pip, **Python 3.11** (avec tous ses packages), **Git for Windows** et **Ollama** (avec ses modèles). |
+| **[2] Utilisateur actuel uniquement** | ❌ | Supprime ce qui appartient à l'utilisateur actuel : configuration, journaux, clés enregistrées, runtimes, fichiers temporaires, modèles et ancienne installation par utilisateur. Demande s'il faut aussi retirer les packages de l'application du dossier Python de l'utilisateur. **Laisse intacte l'installation du système** pour les autres comptes Windows. |
+| **[3] Personnalisé - granulaire** | ✅ | Demande Y/N pour chaque élément : dossier de l'application, raccourcis, PATH, anciennes installations par utilisateur, configuration, modèles, clés enregistrées, chaque groupe de packages Python, cache de pip, Python 3.11, Git et Ollama. |
 
-Chaque mode supprime aussi ce que le programme conserve pour l'utilisateur : configuration et journaux quotidiens (`%APPDATA%\VideoTranslatorAI`), données du programme avec les runtimes du lecteur, de JavaScript et de Wav2Lip (`%LOCALAPPDATA%\VideoTranslatorAI`), fichiers temporaires du temps réel (`%TEMP%\VideoTranslatorAI`), les modèles MarianMT et les clés enregistrées (jeton HF, ElevenLabs) du Gestionnaire d'identification Windows. Les clés sont propres à chaque compte Windows : chaque compte supprime les siennes avec `[2]`.
+Seuls les modèles de cette application sont supprimés (Whisper, MarianMT, XTTS v2, Demucs, pyannote, Wav2Lip), même si une variable comme `HF_HOME` ou `TORCH_HOME` les a déplacés ; ceux des autres programmes restent. La configuration et les journaux sont dans `%APPDATA%\VideoTranslatorAI`, les runtimes dans `%LOCALAPPDATA%\VideoTranslatorAI`. Les clés enregistrées (jeton HF, ElevenLabs) sont dans le Gestionnaire d'identification Windows, séparément pour chaque compte : chacun supprime les siennes avec `[2]`.
 
-**Jamais supprimé automatiquement :** Outils de construction Visual Studio C++ (s'ils sont présents dans des exécutions plus anciennes) et le runtime Microsoft Visual C++, partagé par d'autres programmes. Utilisez *Applications et fonctionnalités* dans les paramètres Windows pour les supprimer manuellement si vous le souhaitez. Le journal d'installation `%USERPROFILE%\VideoTranslatorAI-setup.log` est conservé volontairement.
+**Restent en place :** vos vidéos et sous-titres, ainsi que ce que d'autres programmes partagent : `numpy`, `requests`, `tqdm` et les packages que pip a ajoutés pour ceux qui sont supprimés, le runtime Microsoft Visual C++ et les Visual Studio Build Tools. Le journal d'installation `%USERPROFILE%\VideoTranslatorAI-setup.log` est conservé volontairement.
 
 ### Linux/MacOS
 
-Pas de programme de désinstallation dédié - supprimez manuellement :
+`uninstall_linux.sh` affiche ce que l'application a installé ou téléchargé, avec les tailles, et demande confirmation avant chaque groupe. Il n'utilise jamais sudo.
 
 ```bash
-# Packages Python installés par l'installateur automatique de l'interface graphique
-pip uninstall -y faster-whisper demucs soundfile edge-tts deep-translator pydub \
-    yt-dlp pyloudnorm sentencepiece sacremoses pyannote.audio torchcodec \
-    coqui-tts transformers torch torchaudio torchvision new-basicsr basicsr facexlib dlib ctranslate2 mpv
-
-# Données utilisateur et caches de modèles
-rm -rf ~/.cache/huggingface/hub/models--*whisper*
-rm -rf ~/.cache/huggingface/hub/models--*XTTS* ~/.cache/huggingface/hub/models--*coqui*
-rm -rf ~/.cache/huggingface/hub/models--*pyannote*
-rm -rf ~/.local/share/tts ~/.local/share/wav2lip ~/.cache/wav2lip
-rm -rf ~/.config/videotranslatorai          # config (thèmes, ordre des panneaux, paramètres)
-rm -rf ~/.local/share/fonts/VideoTranslatorAI   # polices des habillages
-rm -rf ~/.cache/huggingface/hub/models--Helsinki-NLP--opus-mt*   # modèles de traduction MarianMT
-rm -rf ~/.local/share/VideoTranslatorAI                          # données du programme (runtime JavaScript pour yt-dlp)
-rm -rf "${TMPDIR:-/tmp}/VideoTranslatorAI"                       # fichiers temporaires du temps réel
-# clés enregistrées (jeton HF, ElevenLabs)
-python3 -c "import keyring; [keyring.delete_password('VideoTranslatorAI', u) for u in ('hf_token', 'elevenlabs_api_key') if keyring.get_password('VideoTranslatorAI', u)]"
-rm -f  ~/.videotranslatorai_config.json     # configuration héritée des versions <= 1.9, si présente
+cd VideoTranslatorAI
+bash uninstall_linux.sh --dry-run          # affiche seulement la liste
+bash uninstall_linux.sh                    # demande avant chaque groupe
+bash uninstall_linux.sh --python ~/venv    # si l'application tourne avec un autre Python ou dans un environnement virtuel
 ```
+
+Les groupes sont : clés enregistrées, réglages et journaux, modèles de cette application, runtime JavaScript avec les polices et les fichiers temporaires, Ollama si l'application l'a installé (ses modèles font l'objet d'une question à part) et packages Python. `--yes` répond oui à tout, sauf pour les modèles d'Ollama. Les dossiers déplacés par des variables comme `HF_HOME` ou `XDG_CACHE_HOME` sont pris en compte ; les liens symboliques ne sont pas suivis.
+
+**Restent en place :** vos vidéos, vos sous-titres et le dossier de sortie, les modèles des autres programmes, `numpy`, `requests`, `tqdm` et les packages que pip a ajoutés pour ceux qui sont supprimés. Pour les paquets du système, comme ffmpeg et libmpv, le script affiche la commande à lancer. Supprimez le dossier du programme en dernier.
 
 ## Utilisation
 

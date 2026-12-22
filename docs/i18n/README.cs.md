@@ -189,6 +189,9 @@ Krok za krokem, bez nutnosti příkazové řádky. Otestováno na čistém poč�
 
 ```bash
 # Je potřeba Python 3.11 až 3.13 (PyTorch zatím nemá balíčky pro 3.14): v distribuci, kde je python3 verze 3.14, použijte v příkazech níže python3.13
+# Systémové balíčky: ffmpeg pro zvuk a video, git a kompilátor C++ pro Lip Sync, zstd pro Ollama, rubberband-cli (volitelně) pro lepší změnu rychlosti hlasu
+sudo apt install python3-pip python3-tk python3-dev ffmpeg git build-essential zstd rubberband-cli  # Fedora: python3-pip python3-tkinter python3-devel ffmpeg-free git gcc-c++ zstd rubberband; Arch: python-pip tk ffmpeg git base-devel zstd rubberband; macOS: brew install ffmpeg git rubberband
+
 # Klonujte repo
 git clone https://github.com/HeartB1t/VideoTranslatorAI.git
 cd VideoTranslatorAI
@@ -217,7 +220,7 @@ videotranslatorai --preflight
 
 > Pro spuštění ze zdrojového kódu musí být Python, Tkinter a pip již nainstalované. Automatická instalace závislostí probíhá v grafickém rozhraní; CLI hlásí chybějící závislosti.
 
-> Při prvním spuštění GUI detekuje všechny chybějící balíčky (faster-whisper, Demucs, Edge-TTS atd.) a automaticky je nainstaluje, přičemž výstup streamuje do okna protokolu. ffmpeg se také instaluje automaticky přes `apt-get` / `dnf` / `pacman` (Linux) nebo stahuje z GitHubu (Windows). Spuštěna s Pythonem, který PyTorch nepodporuje, aplikace se sama restartuje s podporovaným Pythonem nalezeným v počítači.
+> Při prvním spuštění GUI detekuje všechny chybějící balíčky (faster-whisper, Demucs, Edge-TTS atd.) a automaticky je nainstaluje, přičemž výstup streamuje do okna protokolu. ffmpeg se také instaluje automaticky přes `apt-get` / `dnf` / `pacman` / `zypper` (Linux) nebo stahuje z GitHubu (Windows). Spuštěna s Pythonem, který PyTorch nepodporuje, aplikace se sama restartuje s podporovaným Pythonem nalezeným v počítači.
 
 > V záhlaví je odznak **Hráč**. Když chybí libmpv nebo python-mpv, v levém podokně je napsáno, co chybí, a nabízí se **Instalovat přehrávač**: v Linuxu používá správce balíčků přes pkexec (pak `sudo -n`) a zobrazuje ruční příkaz, když nefunguje ani jeden; ve Windows se zeptá před stažením libmpv pro aktuálního uživatele (asi 32 MB).
 
@@ -257,38 +260,28 @@ Spusťte `setup_windows.bat` (klikněte pravým tlačítkem → **Spustit jako s
 
 | Režim | Je vyžadován administrátor | Rozsah |
 |------|----------------|-------|
-| **[1] Úplné odinstalování - jedním kliknutím** | ✅ | Odebere složku aplikace, zástupce na ploše a položky v nabídce Start, ffmpeg z PATH počítače, mezipaměť HF modelu každého uživatele (Whisper/XTTS) a konfiguraci (`HF token`) a všechny balíčky Python AI nainstalované instalačním programem. Na konci se také zeptá (opt-in), zda má tiše odinstalovat **Python 3.11** a **Git for Windows** prostřednictvím jejich řetězců tichého odinstalování v registru. Odinstalace Pythonu 3.11 odstraní také balíčky, které pro něj pip nainstaloval do složky aktuálního uživatele (`%APPDATA%\Python\Python311`), pokud nezůstane nainstalován jiný Python 3.11. |
-| **[2] Pouze aktuální uživatel** | ❌ | Odebere pouze konfiguraci VTAI běžícího uživatele, mezipaměť HF/XTTS a starší instalaci pro uživatele. **Instalaci celého systému ponechá nedotčenou**, takže ostatní účty Windows v počítači mohou aplikaci nadále používat. |
-| **[3] Vlastní - podrobné** | ✅ pro systémové položky, ❌ pro uživatelské položky | Výzva Y/N pro každou kategorii: složka aplikace, zástupce, systémová proměnná PATH, starší instalace jednotlivých uživatelů, jejich konfigurace a mezipaměti, poté skupiny balíčků Pythonu (TTS, PyTorch, Whisper+ctranslate2, Demucs, závislosti Wav2Lip, pyannote a pomocné nástroje pipeline) a nakonec volitelně Python 3.11 a Git. |
+| **[1] Úplné odinstalování - jedním kliknutím** | ✅ | Odebere složku aplikace, zástupce, ffmpeg aplikace z PATH a balíčky Pythonu této aplikace; u každého uživatele odebere konfiguraci, protokoly, běhová prostředí, dočasné soubory a modely. Zvlášť se zeptá na mezipaměť pip, **Python 3.11** (se všemi balíčky), **Git for Windows** a **Ollama** (s jejími modely). |
+| **[2] Pouze aktuální uživatel** | ❌ | Odebere to, co patří aktuálnímu uživateli: konfiguraci, protokoly, uložené klíče, běhová prostředí, dočasné soubory, modely a starou instalaci pro uživatele. Zeptá se na balíčky aplikace ve vlastní složce Pythonu uživatele. **Systémovou instalaci ponechá nedotčenou** pro ostatní účty Windows. |
+| **[3] Vlastní - podrobné** | ✅ | U každé položky se zeptá Y/N: složka aplikace, zástupci, PATH, staré instalace uživatelů, konfigurace, modely, uložené klíče, každá skupina balíčků Pythonu, mezipaměť pip, Python 3.11, Git a Ollama. |
 
-Každý režim odstraní také to, co program ukládá pro uživatele: konfiguraci a denní protokoly (`%APPDATA%\VideoTranslatorAI`), data programu s běhovými prostředími přehrávače, JavaScriptu a Wav2Lip (`%LOCALAPPDATA%\VideoTranslatorAI`), dočasné soubory reálného času (`%TEMP%\VideoTranslatorAI`), modely MarianMT a uložené klíče (token HF, ElevenLabs) ze Správce pověření Windows. Klíče patří jednotlivým účtům Windows: každý účet odstraní své pomocí `[2]`.
+Mažou se pouze modely této aplikace (Whisper, MarianMT, XTTS v2, Demucs, pyannote, Wav2Lip), i když je proměnná jako `HF_HOME` nebo `TORCH_HOME` přesunula jinam; modely jiných programů zůstanou. Konfigurace a protokoly jsou v `%APPDATA%\VideoTranslatorAI`, běhová prostředí v `%LOCALAPPDATA%\VideoTranslatorAI`. Uložené klíče (token HF, ElevenLabs) jsou ve Správci pověření Windows, zvlášť pro každý účet: každý účet odstraní své pomocí `[2]`.
 
-**Nikdy se automaticky neodstraňuje:** Nástroje pro sestavení Visual Studio C++ (pokud existují ze starších běhů) a běhové prostředí Microsoft Visual C++, které sdílejí i jiné programy. Chcete-li je v případě potřeby ručně odebrat, použijte *Aplikace a funkce* v Nastavení systému Windows. Instalační protokol `%USERPROFILE%\VideoTranslatorAI-setup.log` se záměrně ponechává.
+**Zůstává na místě:** vaše videa a titulky a to, co sdílejí jiné programy: `numpy`, `requests`, `tqdm` a balíčky, které pip přidal kvůli odebraným, běhové prostředí Microsoft Visual C++ a Visual Studio Build Tools. Instalační protokol `%USERPROFILE%\VideoTranslatorAI-setup.log` se záměrně ponechává.
 
 ### Linux / macOS
 
-Žádný vyhrazený odinstalační program - odstraňte ručně:
+`uninstall_linux.sh` vypíše, co aplikace nainstalovala nebo stáhla, i s velikostmi, a před každou skupinou se zeptá. Nikdy nepoužívá sudo.
 
 ```bash
-# Balíčky Pythonu nainstalované automatickým instalačním programem GUI
-pip uninstall -y faster-whisper demucs soundfile edge-tts deep-translator pydub \
-    yt-dlp pyloudnorm sentencepiece sacremoses pyannote.audio torchcodec \
-    coqui-tts transformers torch torchaudio torchvision new-basicsr basicsr facexlib dlib ctranslate2 mpv
-
-# Mezipaměti uživatelských dat a modelů
-rm -rf ~/.cache/huggingface/hub/models--*whisper*
-rm -rf ~/.cache/huggingface/hub/models--*XTTS* ~/.cache/huggingface/hub/models--*coqui*
-rm -rf ~/.cache/huggingface/hub/models--*pyannote*
-rm -rf ~/.local/share/tts ~/.local/share/wav2lip ~/.cache/wav2lip
-rm -rf ~/.config/videotranslatorai          # config (témata, pořadí panelů, nastavení)
-rm -rf ~/.local/share/fonts/VideoTranslatorAI   # písma vzhledů
-rm -rf ~/.cache/huggingface/hub/models--Helsinki-NLP--opus-mt*   # překladové modely MarianMT
-rm -rf ~/.local/share/VideoTranslatorAI                          # data programu (běhové prostředí JavaScriptu pro yt-dlp)
-rm -rf "${TMPDIR:-/tmp}/VideoTranslatorAI"                       # dočasné soubory reálného času
-# uložené klíče (token HF, ElevenLabs)
-python3 -c "import keyring; [keyring.delete_password('VideoTranslatorAI', u) for u in ('hf_token', 'elevenlabs_api_key') if keyring.get_password('VideoTranslatorAI', u)]"
-rm -f  ~/.videotranslatorai_config.json     # starší konfigurace verzí <= 1.9, pokud existuje
+cd VideoTranslatorAI
+bash uninstall_linux.sh --dry-run          # jen vypíše seznam
+bash uninstall_linux.sh                    # zeptá se před každou skupinou
+bash uninstall_linux.sh --python ~/venv    # když aplikace běží v jiném Pythonu nebo ve virtuálním prostředí
 ```
+
+Skupiny jsou: uložené klíče, nastavení a protokoly, modely této aplikace, běhové prostředí JavaScriptu s písmy a dočasnými soubory, Ollama, pokud ji nainstalovala aplikace (na její modely se ptá zvlášť), a balíčky Pythonu. `--yes` odpoví ano na vše kromě modelů Ollama. Zahrnuty jsou i složky přesunuté proměnnými jako `HF_HOME` nebo `XDG_CACHE_HOME`; symbolické odkazy se nenásledují.
+
+**Zůstává na místě:** vaše videa, titulky a výstupní složka, modely jiných programů, `numpy`, `requests`, `tqdm` a balíčky, které pip přidal kvůli odebraným. Pro systémové balíčky, jako jsou ffmpeg a libmpv, vypíše příkaz ke spuštění. Složku programu smažte jako poslední.
 
 ## Využití
 

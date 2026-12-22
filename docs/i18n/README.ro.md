@@ -189,6 +189,9 @@ Pas cu pas, fără linie de comandă. Testat pe un PC curat cu Windows 11.
 
 ```bash
 # Este nevoie de Python 3.11 până la 3.13 (PyTorch nu are încă pachete pentru 3.14): pe o distribuție al cărei python3 este 3.14, folosiți python3.13 în comenzile de mai jos
+# Pachete de sistem: ffmpeg pentru audio și video, git și un compilator C++ pentru Lip Sync, zstd pentru Ollama, rubberband-cli (opțional) pentru o schimbare mai bună a vitezei vocii
+sudo apt install python3-pip python3-tk python3-dev ffmpeg git build-essential zstd rubberband-cli  # Fedora: python3-pip python3-tkinter python3-devel ffmpeg-free git gcc-c++ zstd rubberband; Arch: python-pip tk ffmpeg git base-devel zstd rubberband; macOS: brew install ffmpeg git rubberband
+
 # Clonează repo-ul
 git clone https://github.com/HeartB1t/VideoTranslatorAI.git
 cd VideoTranslatorAI
@@ -217,7 +220,7 @@ videotranslatorai --preflight
 
 > Pentru pornirea din codul sursă, Python, Tkinter și pip trebuie să fie deja instalate. Instalarea automată a dependențelor are loc în interfața grafică; CLI raportează dependențele lipsă.
 
-> La prima lansare, interfața grafică detectează orice pachete lipsă (faster-whisper, Demucs, Edge-TTS etc.) și le instalează automat, transmițând rezultatul în fereastra de jurnal. ffmpeg este, de asemenea, instalat automat prin `apt-get` / `dnf` / `pacman` (Linux) sau descărcat de pe GitHub (Windows). Pornită cu un Python pe care PyTorch nu îl acceptă, aplicația repornește singură cu un Python acceptat găsit pe PC.
+> La prima lansare, interfața grafică detectează orice pachete lipsă (faster-whisper, Demucs, Edge-TTS etc.) și le instalează automat, transmițând rezultatul în fereastra de jurnal. ffmpeg este, de asemenea, instalat automat prin `apt-get` / `dnf` / `pacman` / `zypper` (Linux) sau descărcat de pe GitHub (Windows). Pornită cu un Python pe care PyTorch nu îl acceptă, aplicația repornește singură cu un Python acceptat găsit pe PC.
 
 > Antetul arată o insignă **Jucător**. Când libmpv sau python-mpv lipsește, panoul din stânga spune ce lipsește și oferă **Instalare player**: pe Linux folosește managerul de pachete prin pkexec (apoi `sudo -n`) și arată comanda manuală când niciunul nu funcționează; pe Windows se întreabă înainte de a descărca libmpv pentru utilizatorul actual (aproximativ 32 MB).
 
@@ -257,38 +260,28 @@ Rulați `setup_windows.bat` (clic dreapta → **Run ca administrator**) și aleg
 
 | Modul | Este necesar un administrator | Domeniul de aplicare |
 |------|----------------|-------|
-| **[1] Dezinstalare completă - un clic** | ✅ | Elimină folderul aplicației, comanda rapidă de pe desktop și intrările din Meniul Start, ffmpeg din PATH-ul mașinii, cache-ul modelului HF al fiecărui utilizator (Whisper/XTTS) și configurația (`HF token`) și toate pachetele Python AI instalate de instalator. La sfârșit, întreabă și (înscrieți-vă) dacă să dezinstalați în mod silențios **Python 3.11** și **Git for Windows** prin șirurile lor de dezinstalare silențioasă a registrului. Dezinstalarea Python 3.11 elimină și pachetele instalate de pip pentru acesta în dosarul utilizatorului curent (`%APPDATA%\Python\Python311`), cu excepția cazului în care rămâne instalat un alt Python 3.11. |
-| **[2] Numai utilizatorul actual** | ❌ | Elimină numai configurația VTAI a utilizatorului care rulează, memoria cache HF/XTTS și instalarea moștenită per utilizator. **Lasă intactă instalarea la nivelul întregului sistem**, astfel încât alte conturi Windows de pe computer să poată continua să folosească aplicația. |
-| **[3] Personalizat - granular** | ✅ pentru elementele de sistem, ❌ pentru articolele utilizator | Întrebare Y/N pentru fiecare categorie: folderul aplicației, comanda rapidă, PATH de sistem, instalări vechi per utilizator, configurări și memorii cache per utilizator, apoi grupuri de pachete Python (TTS, PyTorch, Whisper+ctranslate2, Demucs, dependențe Wav2Lip, pyannote și utilitare ale fluxului de procesare), iar la final eliminarea opțională a Python 3.11 și Git. |
+| **[1] Dezinstalare completă - un clic** | ✅ | Elimină folderul aplicației, comenzile rapide, ffmpeg-ul aplicației din PATH și pachetele Python ale aplicației; pentru fiecare utilizator elimină configurația, jurnalele, mediile de rulare, fișierele temporare și modelele. Întreabă separat despre memoria cache pip, **Python 3.11** (cu toate pachetele lui), **Git for Windows** și **Ollama** (cu modelele ei). |
+| **[2] Numai utilizatorul actual** | ❌ | Elimină ce aparține utilizatorului curent: configurația, jurnalele, cheile salvate, mediile de rulare, fișierele temporare, modelele și vechea instalare per utilizator. Întreabă despre pachetele aplicației din dosarul Python al utilizatorului. **Lasă intactă instalarea de sistem** pentru celelalte conturi Windows. |
+| **[3] Personalizat - granular** | ✅ | Întreabă Y/N pentru fiecare element: folderul aplicației, comenzile rapide, PATH, instalările vechi per utilizator, configurația, modelele, cheile salvate, fiecare grup de pachete Python, memoria cache pip, Python 3.11, Git și Ollama. |
 
-Fiecare mod elimină și ce păstrează programul pentru utilizator: configurația și jurnalele zilnice (`%APPDATA%\VideoTranslatorAI`), datele programului cu mediile de rulare ale playerului, JavaScript și Wav2Lip (`%LOCALAPPDATA%\VideoTranslatorAI`), fișierele temporare ale timpului real (`%TEMP%\VideoTranslatorAI`), modelele MarianMT și cheile salvate (token HF, ElevenLabs) din Managerul de acreditări Windows. Cheile sunt per cont Windows: fiecare cont își elimină cheile cu `[2]`.
+Se șterg numai modelele acestei aplicații (Whisper, MarianMT, XTTS v2, Demucs, pyannote, Wav2Lip), chiar dacă o variabilă precum `HF_HOME` sau `TORCH_HOME` le-a mutat; modelele altor programe rămân. Configurația și jurnalele sunt în `%APPDATA%\VideoTranslatorAI`, iar mediile de rulare în `%LOCALAPPDATA%\VideoTranslatorAI`. Cheile salvate (token HF, ElevenLabs) sunt în Managerul de acreditări Windows, separat pentru fiecare cont: fiecare cont le elimină pe ale sale cu `[2]`.
 
-**Nu a fost niciodată eliminat automat:** Instrumente de compilare Visual Studio C++ (dacă sunt prezente din versiuni mai vechi) și mediul de rulare Microsoft Visual C++, partajat de alte programe. Folosiți *Aplicații și funcții* în Setările Windows pentru a le elimina manual dacă doriți. Jurnalul de instalare `%USERPROFILE%\VideoTranslatorAI-setup.log` este păstrat intenționat.
+**Rămân la locul lor:** videoclipurile și subtitrările tale și ceea ce folosesc și alte programe: `numpy`, `requests`, `tqdm` și pachetele adăugate de pip pentru cele eliminate, mediul de rulare Microsoft Visual C++ și Visual Studio Build Tools. Jurnalul de instalare `%USERPROFILE%\VideoTranslatorAI-setup.log` este păstrat intenționat.
 
 ### Linux / macOS
 
-Fără dezinstalare dedicată - eliminați manual:
+`uninstall_linux.sh` arată ce a instalat sau a descărcat aplicația, cu dimensiuni, și întreabă înainte de fiecare grup. Nu folosește niciodată sudo.
 
 ```bash
-# Pachetele Python instalate de instalatorul automat al GUI
-pip uninstall -y faster-whisper demucs soundfile edge-tts deep-translator pydub \
-    yt-dlp pyloudnorm sentencepiece sacremoses pyannote.audio torchcodec \
-    coqui-tts transformers torch torchaudio torchvision new-basicsr basicsr facexlib dlib ctranslate2 mpv
-
-# Datele utilizatorului și cache-urile modelului
-rm -rf ~/.cache/huggingface/hub/models--*whisper*
-rm -rf ~/.cache/huggingface/hub/models--*XTTS* ~/.cache/huggingface/hub/models--*coqui*
-rm -rf ~/.cache/huggingface/hub/models--*pyannote*
-rm -rf ~/.local/share/tts ~/.local/share/wav2lip ~/.cache/wav2lip
-rm -rf ~/.config/videotranslatorai          # config (teme, ordinea panoului, setări)
-rm -rf ~/.local/share/fonts/VideoTranslatorAI   # fonturile skinurilor
-rm -rf ~/.cache/huggingface/hub/models--Helsinki-NLP--opus-mt*   # modelele de traducere MarianMT
-rm -rf ~/.local/share/VideoTranslatorAI                          # datele programului (mediu JavaScript pentru yt-dlp)
-rm -rf "${TMPDIR:-/tmp}/VideoTranslatorAI"                       # fișierele temporare ale timpului real
-# cheile salvate (token HF, ElevenLabs)
-python3 -c "import keyring; [keyring.delete_password('VideoTranslatorAI', u) for u in ('hf_token', 'elevenlabs_api_key') if keyring.get_password('VideoTranslatorAI', u)]"
-rm -f  ~/.videotranslatorai_config.json     # configurație moștenită a versiunilor <= 1.9, dacă există
+cd VideoTranslatorAI
+bash uninstall_linux.sh --dry-run          # arată doar lista
+bash uninstall_linux.sh                    # întreabă înainte de fiecare grup
+bash uninstall_linux.sh --python ~/venv    # dacă aplicația rulează cu alt Python sau într-un mediu virtual
 ```
+
+Grupurile sunt: cheile salvate, setările și jurnalele, modelele acestei aplicații, mediul JavaScript cu fonturile și fișierele temporare, Ollama dacă a fost instalată de aplicație (modelele ei sunt o întrebare separată) și pachetele Python. `--yes` răspunde da la tot, cu excepția modelelor Ollama. Sunt incluse dosarele mutate de variabile precum `HF_HOME` sau `XDG_CACHE_HOME`; legăturile simbolice nu sunt urmate.
+
+**Rămân la locul lor:** videoclipurile, subtitrările și dosarul de ieșire, modelele altor programe, `numpy`, `requests`, `tqdm` și pachetele adăugate de pip pentru cele eliminate. Pentru pachetele de sistem, precum ffmpeg și libmpv, afișează comanda de rulat. Șterge ultimul dosarul programului.
 
 ## Utilizare
 

@@ -1088,6 +1088,58 @@ class FfmpegWindowsDownloadTests(unittest.TestCase):
         self.assertIn("no published SHA256", log)
 
 
+class FfmpegLinuxInstallTests(unittest.TestCase):
+    """ffmpeg at first launch: every package manager, never a crash without pkexec."""
+
+    def _run(self, tools, *, root=False, codes=(0,)):
+        calls = []
+        results = list(codes)
+
+        def run_streaming(cmd, *, log):
+            calls.append(" ".join(cmd))
+            return results.pop(0) if len(results) > 1 else results[0]
+
+        fake = SimpleNamespace(after=lambda *a: None, _log_write=Mock())
+        which = lambda name: f"/usr/bin/{name}" if name in tools else None  # noqa: E731
+        with mock.patch.object(gui.sys, "platform", "linux"), \
+                mock.patch.object(gui.shutil, "which", which), \
+                mock.patch.object(gui.os, "geteuid", lambda: 0 if root else 1000, create=True), \
+                mock.patch.object(gui._system_packages, "run_streaming", run_streaming):
+            ok = gui.App._install_ffmpeg_linux(fake)
+        return ok, calls
+
+    def test_without_pkexec_it_goes_on_with_sudo(self):
+        ok, calls = self._run({"apt-get", "sudo"}, codes=(1, 0))
+        self.assertTrue(ok)
+        self.assertEqual(calls, ["sudo -n apt-get update", "sudo apt-get update",
+                                 "sudo apt-get install -y ffmpeg"])
+
+    def test_every_attempt_failing_reports_false(self):
+        ok, calls = self._run({"pacman", "pkexec", "sudo"}, codes=(1,))
+        self.assertFalse(ok)
+        self.assertEqual([c.split(" pacman")[0] for c in calls], ["pkexec", "sudo -n", "sudo"])
+
+    def test_root_needs_no_prefix_and_opensuse_is_known(self):
+        ok, calls = self._run({"zypper", "sudo"}, root=True)
+        self.assertTrue(ok)
+        self.assertEqual(calls, ["zypper --non-interactive install ffmpeg"])
+
+    def test_fedora_asks_for_the_files_not_the_package(self):
+        _ok, calls = self._run({"dnf", "pkexec"})
+        self.assertEqual(calls, ["pkexec dnf install -y /usr/bin/ffmpeg /usr/bin/ffprobe"])
+
+    def test_no_package_manager(self):
+        self.assertEqual(self._run({"sudo"}), (False, []))
+
+
+class RequiredPackagesTests(unittest.TestCase):
+    def test_the_audio_packages_are_installed_at_first_launch(self):
+        from videotranslator.preflight import default_required_packages
+        for name in ("soundfile", "pyloudnorm"):
+            self.assertIn(name, gui.REQUIRED_PACKAGES)
+            self.assertIn(name, default_required_packages())
+
+
 class CookiesFileSettingTests(unittest.TestCase):
     def test_persist_saves_the_stripped_path_under_the_config_key(self):
         app = SimpleNamespace(_cookies_file_var=SimpleNamespace(

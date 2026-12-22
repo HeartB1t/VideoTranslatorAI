@@ -189,6 +189,9 @@ Từng bước một, không cần dòng lệnh. Đã được thử nghiệm tr
 
 ```bash
 # Cần Python 3.11 đến 3.13 (PyTorch chưa có gói cho 3.14): trên bản phân phối có python3 là 3.14, hãy dùng python3.13 trong các lệnh bên dưới
+# Gói hệ thống: ffmpeg cho âm thanh và video, git và trình biên dịch C++ cho Lip Sync, zstd cho Ollama, rubberband-cli (tùy chọn) để đổi tốc độ giọng nói tốt hơn
+sudo apt install python3-pip python3-tk python3-dev ffmpeg git build-essential zstd rubberband-cli  # Fedora: python3-pip python3-tkinter python3-devel ffmpeg-free git gcc-c++ zstd rubberband; Arch: python-pip tk ffmpeg git base-devel zstd rubberband; macOS: brew install ffmpeg git rubberband
+
 # Sao chép kho lưu trữ
 git clone https://github.com/HeartB1t/VideoTranslatorAI.git
 cd VideoTranslatorAI
@@ -217,7 +220,7 @@ videotranslatorai --preflight
 
 > Để chạy từ mã nguồn, Python, Tkinter và pip phải được cài đặt sẵn. Tính năng tự động cài đặt các thư viện phụ thuộc hoạt động trong GUI; CLI thông báo các thư viện còn thiếu.
 
-> Trong lần khởi chạy đầu tiên, GUI sẽ phát hiện mọi gói bị thiếu (faster-whisper, Demucs, Edge-TTS, v.v.) và tự động cài đặt chúng, truyền dữ liệu đầu ra tới cửa sổ nhật ký. ffmpeg cũng được cài đặt tự động thông qua `apt-get`/`dnf`/`pacman` (Linux) hoặc tải xuống từ GitHub (Windows). Nếu được khởi động bằng một Python mà PyTorch không hỗ trợ, ứng dụng tự khởi động lại bằng một Python được hỗ trợ tìm thấy trên máy.
+> Trong lần khởi chạy đầu tiên, GUI sẽ phát hiện mọi gói bị thiếu (faster-whisper, Demucs, Edge-TTS, v.v.) và tự động cài đặt chúng, truyền dữ liệu đầu ra tới cửa sổ nhật ký. ffmpeg cũng được cài đặt tự động thông qua `apt-get`/`dnf`/`pacman`/`zypper` (Linux) hoặc tải xuống từ GitHub (Windows). Nếu được khởi động bằng một Python mà PyTorch không hỗ trợ, ứng dụng tự khởi động lại bằng một Python được hỗ trợ tìm thấy trên máy.
 
 > Tiêu đề hiển thị huy hiệu **Người chơi**. Khi thiếu libmpv hoặc python-mpv, khung bên trái sẽ cho biết nội dung còn thiếu và cung cấp **Cài đặt trình phát**: trên Linux, nó sử dụng trình quản lý gói thông qua pkexec (sau đó là `sudo -n`) và hiển thị lệnh thủ công khi cả hai đều không hoạt động; trên Windows nó hỏi trước khi tải xuống libmpv cho người dùng hiện tại (khoảng 32 MB).
 
@@ -257,38 +260,28 @@ Chạy `setup_windows.bat` (nhấp chuột phải → **Chạy với tư cách q
 
 | Chế độ | Yêu cầu quản trị viên | Phạm vi |
 |------|----------------|-------|
-| **[1] Gỡ cài đặt hoàn toàn - một cú nhấp chuột** | ✅ | Xóa thư mục ứng dụng, lối tắt trên màn hình nền và các mục trong menu Bắt đầu, ffmpeg khỏi máy PATH, bộ đệm mô hình HF của mọi người dùng (Whisper/XTTS) và cấu hình (`HF token`) cũng như tất cả các gói Python AI được trình cài đặt cài đặt. Cuối cùng, nó cũng hỏi (chọn tham gia) xem có nên gỡ cài đặt âm thầm **Python 3.11** và **Git for Windows** thông qua chuỗi gỡ cài đặt yên tĩnh đăng ký của họ hay không. Khi gỡ Python 3.11, các gói mà pip đã cài cho nó vào thư mục của người dùng hiện tại (`%APPDATA%\Python\Python311`) cũng bị xóa, trừ khi vẫn còn một bản Python 3.11 khác được cài đặt. |
-| **[2] Chỉ người dùng hiện tại** | ❌ | Chỉ xóa cấu hình VTAI, bộ đệm HF/XTTS của người dùng đang chạy và cài đặt cũ cho mỗi người dùng. **Giữ nguyên cài đặt trên toàn hệ thống** để các tài khoản Windows khác trên PC có thể tiếp tục sử dụng ứng dụng. |
-| **[3] Tùy chỉnh - chi tiết** | ✅ cho các mục hệ thống, ❌ cho các mục người dùng | Lời nhắc Y/N cho từng danh mục: thư mục ứng dụng, lối tắt, PATH của máy, số lượt cài đặt cũ của mỗi người dùng, cấu hình/bộ nhớ đệm của mỗi người dùng, sau đó nhóm các gói Python (TTS, ngăn xếp PyTorch, Whisper+ctranslate2, Demucs, Wav2Lip deps, pyannote, các tiện ích đường ống) và cuối cùng là Python 3.11 và Git tùy chọn. |
+| **[1] Gỡ cài đặt hoàn toàn - một cú nhấp chuột** | ✅ | Xóa thư mục ứng dụng, các lối tắt, ffmpeg của ứng dụng khỏi PATH và các gói Python của ứng dụng; với mỗi người dùng, xóa cấu hình, nhật ký, runtime, tệp tạm và mô hình. Hỏi riêng về bộ đệm pip, **Python 3.11** (cùng mọi gói của nó), **Git for Windows** và **Ollama** (cùng các mô hình của nó). |
+| **[2] Chỉ người dùng hiện tại** | ❌ | Xóa những gì thuộc về người dùng hiện tại: cấu hình, nhật ký, khóa đã lưu, runtime, tệp tạm, mô hình và bản cài cũ theo người dùng. Hỏi về các gói của ứng dụng trong thư mục Python riêng của người dùng. **Giữ nguyên bản cài toàn hệ thống** cho các tài khoản Windows khác. |
+| **[3] Tùy chỉnh - chi tiết** | ✅ | Hỏi Y/N cho từng mục: thư mục ứng dụng, lối tắt, PATH, các bản cài cũ theo người dùng, cấu hình, mô hình, khóa đã lưu, từng nhóm gói Python, bộ đệm pip, Python 3.11, Git và Ollama. |
 
-Mọi chế độ cũng xóa những gì chương trình lưu cho người dùng: cấu hình và nhật ký hằng ngày (`%APPDATA%\VideoTranslatorAI`), dữ liệu chương trình gồm runtime của trình phát, JavaScript và Wav2Lip (`%LOCALAPPDATA%\VideoTranslatorAI`), tệp tạm của chế độ thời gian thực (`%TEMP%\VideoTranslatorAI`), các mô hình MarianMT và các khóa đã lưu (token HF, ElevenLabs) trong Trình quản lý thông tin xác thực của Windows. Khóa được lưu theo từng tài khoản Windows: mỗi tài khoản tự xóa khóa của mình bằng `[2]`.
+Chỉ xóa mô hình của ứng dụng này (Whisper, MarianMT, XTTS v2, Demucs, pyannote, Wav2Lip), kể cả khi một biến như `HF_HOME` hoặc `TORCH_HOME` đã chuyển chúng đi nơi khác; mô hình của chương trình khác được giữ lại. Cấu hình và nhật ký nằm trong `%APPDATA%\VideoTranslatorAI`, các runtime nằm trong `%LOCALAPPDATA%\VideoTranslatorAI`. Khóa đã lưu (token HF, ElevenLabs) nằm trong Trình quản lý thông tin xác thực của Windows, riêng cho từng tài khoản: mỗi tài khoản tự xóa khóa của mình bằng `[2]`.
 
-**Không bao giờ bị xóa tự động:** Công cụ xây dựng Visual Studio C++ (nếu có từ các lần chạy cũ hơn) và thời gian chạy Microsoft Visual C++, được các chương trình khác dùng chung. Sử dụng *Ứng dụng và tính năng* trong Cài đặt Windows để xóa chúng theo cách thủ công nếu muốn. Nhật ký cài đặt `%USERPROFILE%\VideoTranslatorAI-setup.log` được giữ lại một cách có chủ đích.
+**Được giữ lại:** video và phụ đề của bạn, cùng những thứ chương trình khác cũng dùng: `numpy`, `requests`, `tqdm` và các gói mà pip đã thêm cho những gói bị xóa, runtime Microsoft Visual C++ và Visual Studio Build Tools. Nhật ký cài đặt `%USERPROFILE%\VideoTranslatorAI-setup.log` được giữ lại có chủ đích.
 
 ### Linux/macOS
 
-Không có trình gỡ cài đặt chuyên dụng - xóa thủ công:
+`uninstall_linux.sh` liệt kê những gì ứng dụng đã cài hoặc tải về kèm dung lượng, và hỏi trước mỗi nhóm. Tập lệnh không bao giờ dùng sudo.
 
 ```bash
-# Các gói Python được cài đặt bởi trình cài đặt tự động của GUI
-pip uninstall -y faster-whisper demucs soundfile edge-tts deep-translator pydub \
-    yt-dlp pyloudnorm sentencepiece sacremoses pyannote.audio torchcodec \
-    coqui-tts transformers torch torchaudio torchvision new-basicsr basicsr facexlib dlib ctranslate2 mpv
-
-# Dữ liệu người dùng và bộ đệm mô hình
-rm -rf ~/.cache/huggingface/hub/models--*whisper*
-rm -rf ~/.cache/huggingface/hub/models--*XTTS* ~/.cache/huggingface/hub/models--*coqui*
-rm -rf ~/.cache/huggingface/hub/models--*pyannote*
-rm -rf ~/.local/share/tts ~/.local/share/wav2lip ~/.cache/wav2lip
-rm -rf ~/.config/videotranslatorai          # config (chủ đề, thứ tự bảng điều khiển, cài đặt)
-rm -rf ~/.local/share/fonts/VideoTranslatorAI   # phông chữ của giao diện vui nhộn
-rm -rf ~/.cache/huggingface/hub/models--Helsinki-NLP--opus-mt*   # mô hình dịch MarianMT
-rm -rf ~/.local/share/VideoTranslatorAI                          # dữ liệu chương trình (runtime JavaScript cho yt-dlp)
-rm -rf "${TMPDIR:-/tmp}/VideoTranslatorAI"                       # tệp tạm của thời gian thực
-# khóa đã lưu (token HF, ElevenLabs)
-python3 -c "import keyring; [keyring.delete_password('VideoTranslatorAI', u) for u in ('hf_token', 'elevenlabs_api_key') if keyring.get_password('VideoTranslatorAI', u)]"
-rm -f  ~/.videotranslatorai_config.json     # cấu hình cũ của phiên bản <= 1.9, nếu có
+cd VideoTranslatorAI
+bash uninstall_linux.sh --dry-run          # chỉ hiện danh sách
+bash uninstall_linux.sh                    # hỏi trước mỗi nhóm
+bash uninstall_linux.sh --python ~/venv    # khi ứng dụng chạy bằng Python khác hoặc trong môi trường ảo
 ```
+
+Các nhóm gồm: khóa đã lưu, thiết lập và nhật ký, mô hình của ứng dụng này, runtime JavaScript cùng phông chữ và tệp tạm, Ollama nếu do ứng dụng cài (các mô hình của nó được hỏi riêng) và các gói Python. `--yes` trả lời có cho tất cả, trừ mô hình của Ollama. Các thư mục được chuyển bởi biến như `HF_HOME` hoặc `XDG_CACHE_HOME` cũng được tính; liên kết tượng trưng không được đi theo.
+
+**Được giữ lại:** video, phụ đề và thư mục đầu ra của bạn, mô hình của chương trình khác, `numpy`, `requests`, `tqdm` và các gói mà pip đã thêm cho những gói bị xóa. Với các gói hệ thống như ffmpeg và libmpv, tập lệnh in ra lệnh cần chạy. Hãy xóa thư mục chương trình sau cùng.
 
 ## Cách sử dụng
 

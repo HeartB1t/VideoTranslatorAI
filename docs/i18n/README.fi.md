@@ -189,6 +189,9 @@ Askel askeleelta, ei komentoriviä tarvita. Testattu puhtaalla Windows 11 -PC:ll
 
 ```bash
 # Tarvitaan Python 3.11-3.13 (PyTorchilla ei ole vielä paketteja 3.14:lle): jakelussa, jonka python3 on 3.14, käytä alla olevissa komennoissa python3.13:a
+# Järjestelmäpaketit: ffmpeg äänelle ja videolle, git ja C++-kääntäjä Lip Sync -toiminnolle, zstd Ollamalle, rubberband-cli (valinnainen) puheen nopeuden parempaan muuttamiseen
+sudo apt install python3-pip python3-tk python3-dev ffmpeg git build-essential zstd rubberband-cli  # Fedora: python3-pip python3-tkinter python3-devel ffmpeg-free git gcc-c++ zstd rubberband; Arch: python-pip tk ffmpeg git base-devel zstd rubberband; macOS: brew install ffmpeg git rubberband
+
 # Kloonaa repo
 git clone https://github.com/HeartB1t/VideoTranslatorAI.git
 cd VideoTranslatorAI
@@ -217,7 +220,7 @@ videotranslatorai --preflight
 
 > Lähdekoodista käynnistäminen edellyttää, että Python, Tkinter ja pip on jo asennettu. Riippuvuuksien automaattinen asennus tapahtuu graafisessa käyttöliittymässä; komentorivikäyttöliittymä ilmoittaa puuttuvat riippuvuudet.
 
-> Ensimmäisellä käynnistyksellä graafinen käyttöliittymä havaitsee puuttuvat paketit (faster-whisper, Demucs, Edge-TTS jne.) ja asentaa ne automaattisesti, suoratoistaen tulosteen loki-ikkunaan. ffmpeg asennetaan myös automaattisesti `apt-get` / `dnf` / `pacman` (Linux) kautta tai ladataan GitHubista (Windows). Jos sovellus käynnistetään Pythonilla, jota PyTorch ei tue, se käynnistyy itse uudelleen tietokoneelta löytyneellä tuetulla Pythonilla.
+> Ensimmäisellä käynnistyksellä graafinen käyttöliittymä havaitsee puuttuvat paketit (faster-whisper, Demucs, Edge-TTS jne.) ja asentaa ne automaattisesti, suoratoistaen tulosteen loki-ikkunaan. ffmpeg asennetaan myös automaattisesti `apt-get` / `dnf` / `pacman` / `zypper` (Linux) kautta tai ladataan GitHubista (Windows). Jos sovellus käynnistetään Pythonilla, jota PyTorch ei tue, se käynnistyy itse uudelleen tietokoneelta löytyneellä tuetulla Pythonilla.
 
 > Otsikossa näkyy **Pelaaja**-merkki. Kun libmpv tai python-mpv puuttuu, vasen ruutu kertoo, mitä puuttuu ja tarjoaa **Install player**: Linuxissa se käyttää paketinhallintaa pkexecin kautta (siis `sudo -n`) ja näyttää manuaalisen komennon, kun kumpikaan ei toimi; Windowsissa se kysyy ennen libmpv:n lataamista nykyiselle käyttäjälle (noin 32 Mt).
 
@@ -257,38 +260,28 @@ Suorita `setup_windows.bat` (napsauta hiiren kakkospainikkeella → **Suorita j�
 
 | tila | Admin vaaditaan | Laajuus |
 |------|----------------|-------|
-| **[1] Täysi asennuksen poisto - yksi napsautus** | ✅ | Poistaa sovelluskansion, työpöydän pikakuvakkeen ja Käynnistä-valikon kohdat, ffmpegin koneen PATH:sta, jokaisen käyttäjän HF-mallin välimuistin (Whisper/XTTS) ja konfiguroinnin (`HF token`) ja kaikki asennusohjelman asentamat Python AI -paketit. Lopussa se myös kysyy (opt-in), poistetaanko **Python 3.11** ja **Git for Windows** hiljainen asennus niiden rekisterin hiljaisten asennuksen poistomerkkijonojen kautta. Python 3.11:n poisto poistaa myös paketit, jotka pip asensi sille nykyisen käyttäjän kansioon (`%APPDATA%\Python\Python311`), ellei toinen Python 3.11 ole yhä asennettuna. |
-| **[2] Vain nykyinen käyttäjä** | ❌ | Poistaa vain käynnissä olevan käyttäjän VTAI-määrityksen, HF/XTTS-välimuistin ja vanhan käyttäjäkohtaisen asennuksen. **Jättää järjestelmän laajuisen asennuksen ennalleen**, jotta muut tietokoneen Windows-tilit voivat jatkaa sovelluksen käyttöä. |
-| **[3] Muokattu - rakeinen** | ✅ järjestelmäkohteille, ❌ käyttäjäkohteille | Y/N-kysymys jokaisesta luokasta: sovelluskansio, pikakuvake, järjestelmän PATH, vanhat käyttäjäkohtaiset asennukset, käyttäjien asetukset ja välimuistit, sitten Python-pakettiryhmät (TTS, PyTorch, Whisper+ctranslate2, Demucs, Wav2Lip-riippuvuudet, pyannote ja käsittelyketjun aputyökalut) sekä lopuksi valinnainen Python 3.11:n ja Gitin poisto. |
+| **[1] Täysi asennuksen poisto - yksi napsautus** | ✅ | Poistaa sovelluskansion, pikakuvakkeet, sovelluksen ffmpegin PATH-muuttujasta ja sovelluksen Python-paketit sekä jokaiselta käyttäjältä asetukset, lokit, ajoympäristöt, väliaikaistiedostot ja mallit. Erikseen kysytään pipin välimuistista, **Python 3.11** -asennuksesta (kaikkine paketteineen), **Git for Windows** -ohjelmasta ja **Ollama**-ohjelmasta (malleineen). |
+| **[2] Vain nykyinen käyttäjä** | ❌ | Poistaa nykyisen käyttäjän omat tiedot: asetukset, lokit, tallennetut avaimet, ajoympäristöt, väliaikaistiedostot, mallit ja vanhan käyttäjäkohtaisen asennuksen. Sovelluksen paketeista käyttäjän omassa Python-kansiossa kysytään erikseen. **Järjestelmän laajuinen asennus jää ennalleen** muita Windows-tilejä varten. |
+| **[3] Muokattu - rakeinen** | ✅ | Kysyy Y/N jokaisesta kohdasta: sovelluskansio, pikakuvakkeet, PATH, vanhat käyttäjäkohtaiset asennukset, asetukset, mallit, tallennetut avaimet, kukin Python-pakettiryhmä, pipin välimuisti, Python 3.11, Git ja Ollama. |
 
-Jokainen tila poistaa myös sen, mitä ohjelma säilyttää käyttäjälle: asetukset ja päivittäiset lokit (`%APPDATA%\VideoTranslatorAI`), ohjelman tiedot soittimen, JavaScriptin ja Wav2Lipin ajoympäristöineen (`%LOCALAPPDATA%\VideoTranslatorAI`), reaaliajan väliaikaistiedostot (`%TEMP%\VideoTranslatorAI`), MarianMT-mallit sekä tallennetut avaimet (HF-tunnus, ElevenLabs) Windowsin tunnistetietojen hallinnasta. Avaimet ovat Windows-tilikohtaisia: kukin tili poistaa omansa valinnalla `[2]`.
+Vain tämän sovelluksen mallit poistetaan (Whisper, MarianMT, XTTS v2, Demucs, pyannote, Wav2Lip), myös silloin kun muuttuja, kuten `HF_HOME` tai `TORCH_HOME`, on siirtänyt ne; muiden ohjelmien mallit jäävät. Asetukset ja lokit ovat kansiossa `%APPDATA%\VideoTranslatorAI` ja ajoympäristöt kansiossa `%LOCALAPPDATA%\VideoTranslatorAI`. Tallennetut avaimet (HF-tunnus, ElevenLabs) ovat Windowsin tunnistetietojen hallinnassa tilikohtaisesti: kukin tili poistaa omansa valinnalla `[2]`.
 
-**Ei koskaan poistettu automaattisesti:** Visual Studio C++ Build Tools (jos olemassa vanhemmista ajoista) ja Microsoft Visual C++ -ajoaikaympäristö, jota muutkin ohjelmat käyttävät. Voit poistaa ne manuaalisesti Windowsin asetuksissa käyttämällä *Sovelluksia ja ominaisuuksia*. Asennusloki `%USERPROFILE%\VideoTranslatorAI-setup.log` säilytetään tarkoituksella.
+**Paikalleen jäävät:** videosi ja tekstityksesi sekä se, mitä muutkin ohjelmat käyttävät: `numpy`, `requests`, `tqdm` ja paketit, jotka pip lisäsi poistettuja varten, Microsoft Visual C++ -ajoympäristö ja Visual Studio Build Tools. Asennusloki `%USERPROFILE%\VideoTranslatorAI-setup.log` säilytetään tarkoituksella.
 
 ### Linux / macOS
 
-Ei erillistä asennuksen poistoohjelmaa - poista manuaalisesti:
+`uninstall_linux.sh` luettelee kokoineen, mitä sovellus on asentanut tai ladannut, ja kysyy ennen jokaista ryhmää. Se ei koskaan käytä sudoa.
 
 ```bash
-# GUI:n automaattisen asennusohjelman asentamat Python-paketit
-pip uninstall -y faster-whisper demucs soundfile edge-tts deep-translator pydub \
-    yt-dlp pyloudnorm sentencepiece sacremoses pyannote.audio torchcodec \
-    coqui-tts transformers torch torchaudio torchvision new-basicsr basicsr facexlib dlib ctranslate2 mpv
-
-# Käyttäjätiedot ja mallivälimuistit
-rm -rf ~/.cache/huggingface/hub/models--*whisper*
-rm -rf ~/.cache/huggingface/hub/models--*XTTS* ~/.cache/huggingface/hub/models--*coqui*
-rm -rf ~/.cache/huggingface/hub/models--*pyannote*
-rm -rf ~/.local/share/tts ~/.local/share/wav2lip ~/.cache/wav2lip
-rm -rf ~/.config/videotranslatorai          # konfiguraatio (teemat, paneelien järjestys, asetukset)
-rm -rf ~/.local/share/fonts/VideoTranslatorAI   # teemojen fontit
-rm -rf ~/.cache/huggingface/hub/models--Helsinki-NLP--opus-mt*   # MarianMT-käännösmallit
-rm -rf ~/.local/share/VideoTranslatorAI                          # ohjelman tiedot (JavaScript-ajoympäristö yt-dlp:lle)
-rm -rf "${TMPDIR:-/tmp}/VideoTranslatorAI"                       # reaaliajan väliaikaistiedostot
-# tallennetut avaimet (HF-tunnus, ElevenLabs)
-python3 -c "import keyring; [keyring.delete_password('VideoTranslatorAI', u) for u in ('hf_token', 'elevenlabs_api_key') if keyring.get_password('VideoTranslatorAI', u)]"
-rm -f  ~/.videotranslatorai_config.json     # versioiden <= 1.9 vanha konfiguraatio, jos sellainen on
+cd VideoTranslatorAI
+bash uninstall_linux.sh --dry-run          # näyttää vain luettelon
+bash uninstall_linux.sh                    # kysyy ennen jokaista ryhmää
+bash uninstall_linux.sh --python ~/venv    # jos sovellus käyttää toista Pythonia tai virtuaaliympäristöä
 ```
+
+Ryhmät ovat: tallennetut avaimet, asetukset ja lokit, tämän sovelluksen mallit, JavaScript-ajoympäristö fontteineen ja väliaikaistiedostoineen, Ollama, jos sovellus asensi sen (sen malleista kysytään erikseen), ja Python-paketit. `--yes` vastaa kaikkeen kyllä, paitsi Ollaman malleihin. Mukana ovat myös kansiot, jotka muuttujat, kuten `HF_HOME` tai `XDG_CACHE_HOME`, ovat siirtäneet; symbolisia linkkejä ei seurata.
+
+**Paikalleen jäävät:** videosi, tekstityksesi ja tulostekansio, muiden ohjelmien mallit, `numpy`, `requests`, `tqdm` ja paketit, jotka pip lisäsi poistettuja varten. Järjestelmäpaketeille, kuten ffmpeg ja libmpv, se tulostaa ajettavan komennon. Poista ohjelman kansio viimeisenä.
 
 ## Käyttö
 

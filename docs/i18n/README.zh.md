@@ -189,6 +189,9 @@ python video_translator_gui.py video.mp4 --extract-audio --instrumental --audio-
 
 ```bash
 # 需要 Python 3.11 到 3.13（PyTorch 尚无 3.14 的软件包）：在 python3 为 3.14 的发行版上，请在下面的命令中使用 python3.13
+# 系统软件包：ffmpeg 用于音频和视频，git 和 C++ 编译器用于 Lip Sync，zstd 用于 Ollama，rubberband-cli（可选）用于更好地调整语速
+sudo apt install python3-pip python3-tk python3-dev ffmpeg git build-essential zstd rubberband-cli  # Fedora: python3-pip python3-tkinter python3-devel ffmpeg-free git gcc-c++ zstd rubberband; Arch: python-pip tk ffmpeg git base-devel zstd rubberband; macOS: brew install ffmpeg git rubberband
+
 # 克隆存储库
 git clone https://github.com/HeartB1t/VideoTranslatorAI.git
 cd VideoTranslatorAI
@@ -217,7 +220,7 @@ videotranslatorai --preflight
 
 > 从源代码启动前，必须已安装 Python、Tkinter 和 pip。依赖项的自动安装在图形界面中执行；命令行界面会报告缺少的依赖项。
 
-> 首次启动时，GUI 会检测到任何缺失的软件包（faster-whisper、Demucs、Edge-TTS 等）并自动安装它们，将输出流式传输到日志窗口。 ffmpeg 也会通过 `apt-get` / `dnf` / `pacman` (Linux) 自动安装或从 GitHub (Windows) 下载。如果用 PyTorch 不支持的 Python 启动，应用会自动改用电脑上找到的受支持 Python 重新启动。
+> 首次启动时，GUI 会检测到任何缺失的软件包（faster-whisper、Demucs、Edge-TTS 等）并自动安装它们，将输出流式传输到日志窗口。 ffmpeg 也会通过 `apt-get` / `dnf` / `pacman` / `zypper` (Linux) 自动安装或从 GitHub (Windows) 下载。如果用 PyTorch 不支持的 Python 启动，应用会自动改用电脑上找到的受支持 Python 重新启动。
 
 > 标题显示 **玩家** 徽章。当 libmpv 或 python-mpv 丢失时，左窗格会显示缺少的内容并提供 **安装播放器**：在 Linux 上，它通过 pkexec （然后是 `sudo -n`）使用包管理器，并在两者都不起作用时显示手动命令；在 Windows 上，它会在为当前用户下载 libmpv 之前询问（大约 32 MB）。
 
@@ -257,38 +260,28 @@ pip install --break-system-packages -r requirements.txt
 
 | 模式 | 需要管理员 | 适用范围 |
 |------|----------------|-------|
-| **[1] 完全卸载 - 一键** | ✅ | 删除应用程序文件夹、桌面快捷方式和开始菜单项、计算机路径中的 ffmpeg、每个用户的 HF 模型缓存 (Whisper/XTTS) 和配置 (`HF token`) 以及安装程序安装的所有 Python AI 包。最后，它还询问（选择加入）是否通过注册表静默卸载字符串静默卸载 **Python 3.11** 和 **Git for Windows**。卸载 Python 3.11 时，还会删除 pip 为其安装在当前用户文件夹（`%APPDATA%\Python\Python311`）中的软件包，除非仍安装有其他 Python 3.11。 |
-| **[2] 仅限当前用户** | ❌ | 仅删除正在运行的用户的 VTAI 配置、HF/XTTS 缓存和旧版每用户安装。 **保持系统范围内的安装完好无损**，以便 PC 上的其他 Windows 帐户可以继续使用该应用程序。 |
-| **[3] 自定义 - 粒度** | ✅ 对于系统项目，❌ 对于用户项目 | 每个类别的是/否提示：应用程序文件夹、快捷方式、计算机路径、每用户旧版安装、每用户配置/缓存，然后分组 Python 包（TTS、PyTorch 堆栈、Whisper+ctranslate2、Demucs、Wav2Lip deps、pyannote、管道实用程序），最后是可选的 Python 3.11 和 Git。 |
+| **[1] 完全卸载 - 一键** | ✅ | 删除应用文件夹、快捷方式、PATH 中应用自带的 ffmpeg 以及应用的 Python 包；并删除每个用户的配置、日志、运行时、临时文件和模型。对 pip 缓存、**Python 3.11**（及其所有包）、**Git for Windows** 和 **Ollama**（及其模型）会单独询问。 |
+| **[2] 仅限当前用户** | ❌ | 删除属于当前用户的内容：配置、日志、已保存的密钥、运行时、临时文件、模型和旧版的按用户安装。对用户自己的 Python 文件夹中的应用包会先询问。**保留系统范围的安装**，供其他 Windows 账户继续使用。 |
+| **[3] 自定义 - 粒度** | ✅ | 逐项询问 Y/N：应用文件夹、快捷方式、PATH、旧版的按用户安装、配置、模型、已保存的密钥、每组 Python 包、pip 缓存、Python 3.11、Git 和 Ollama。 |
 
-每种模式还会删除程序为用户保存的内容：配置和每日日志（`%APPDATA%\VideoTranslatorAI`）、包含播放器、JavaScript 和 Wav2Lip 运行时的程序数据（`%LOCALAPPDATA%\VideoTranslatorAI`）、实时功能的临时文件（`%TEMP%\VideoTranslatorAI`）、MarianMT 模型，以及 Windows 凭据管理器中保存的密钥（HF 令牌、ElevenLabs）。密钥按 Windows 账户保存：每个账户用 `[2]` 删除自己的密钥。
+只删除本应用的模型（Whisper、MarianMT、XTTS v2、Demucs、pyannote、Wav2Lip），即使 `HF_HOME` 或 `TORCH_HOME` 等变量改变了它们的位置；其他程序的模型会保留。配置和日志位于 `%APPDATA%\VideoTranslatorAI`，运行时位于 `%LOCALAPPDATA%\VideoTranslatorAI`。已保存的密钥（HF 令牌、ElevenLabs）按账户分别存放在 Windows 凭据管理器中：每个账户用 `[2]` 删除自己的密钥。
 
-**永远不会自动删除：** Visual Studio C++ 构建工具（如果在较旧的运行中存在）以及其他程序也会共用的 Microsoft Visual C++ 运行时。如果需要，请使用 Windows 设置中的”应用程序和功能”手动删除它们。安装日志 `%USERPROFILE%\VideoTranslatorAI-setup.log` 会被特意保留。
+**会保留：** 您的视频和字幕，以及与其他程序共用的内容：`numpy`、`requests`、`tqdm` 和 pip 为已删除的包附带安装的包、Microsoft Visual C++ 运行时和 Visual Studio Build Tools。安装日志 `%USERPROFILE%\VideoTranslatorAI-setup.log` 会被特意保留。
 
 ### Linux / macOS
 
-没有专用的卸载程序 - 手动删除：
+`uninstall_linux.sh` 会列出应用安装或下载的内容及其大小，并在处理每一组之前询问。它从不使用 sudo。
 
 ```bash
-# 由 GUI 的自动安装程序安装的 Python 包
-pip uninstall -y faster-whisper demucs soundfile edge-tts deep-translator pydub \
-    yt-dlp pyloudnorm sentencepiece sacremoses pyannote.audio torchcodec \
-    coqui-tts transformers torch torchaudio torchvision new-basicsr basicsr facexlib dlib ctranslate2 mpv
-
-# 用户数据和模型缓存
-rm -rf ~/.cache/huggingface/hub/models--*whisper*
-rm -rf ~/.cache/huggingface/hub/models--*XTTS* ~/.cache/huggingface/hub/models--*coqui*
-rm -rf ~/.cache/huggingface/hub/models--*pyannote*
-rm -rf ~/.local/share/tts ~/.local/share/wav2lip ~/.cache/wav2lip
-rm -rf ~/.config/videotranslatorai          # 配置（主题、面板顺序、设置）
-rm -rf ~/.local/share/fonts/VideoTranslatorAI   # 皮肤使用的字体
-rm -rf ~/.cache/huggingface/hub/models--Helsinki-NLP--opus-mt*   # MarianMT 翻译模型
-rm -rf ~/.local/share/VideoTranslatorAI                          # 程序数据（yt-dlp 的 JavaScript 运行时）
-rm -rf "${TMPDIR:-/tmp}/VideoTranslatorAI"                       # 实时功能的临时文件
-# 保存的密钥（HF 令牌、ElevenLabs）
-python3 -c "import keyring; [keyring.delete_password('VideoTranslatorAI', u) for u in ('hf_token', 'elevenlabs_api_key') if keyring.get_password('VideoTranslatorAI', u)]"
-rm -f  ~/.videotranslatorai_config.json     # 版本 <= 1.9 的旧配置（如果存在）
+cd VideoTranslatorAI
+bash uninstall_linux.sh --dry-run          # 只显示列表
+bash uninstall_linux.sh                    # 处理每一组之前询问
+bash uninstall_linux.sh --python ~/venv    # 应用使用其他 Python 或虚拟环境时
 ```
+
+分组包括：已保存的密钥、设置和日志、本应用的模型、JavaScript 运行时及字体和临时文件、由应用安装的 Ollama（其模型会单独询问）以及 Python 包。`--yes` 对所有问题回答“是”，但 Ollama 的模型除外。由 `HF_HOME` 或 `XDG_CACHE_HOME` 等变量移动的文件夹也包括在内；不会跟随符号链接。
+
+**会保留：** 您的视频、字幕和输出文件夹，其他程序的模型，以及 `numpy`、`requests`、`tqdm` 和 pip 为已删除的包附带安装的包。对于 ffmpeg 和 libmpv 等系统软件包，脚本会显示需要运行的命令。最后再删除程序文件夹。
 
 ## 用途
 

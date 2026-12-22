@@ -1,6 +1,11 @@
 import re
+import subprocess
+import sys
+import tempfile
 import unittest
 from pathlib import Path
+
+from videotranslator.live_translate import EN_LEGS
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -108,7 +113,8 @@ class WindowsInstallerStaticTests(unittest.TestCase):
         # chcp.com resets ERRORLEVEL; callers test it after logging a failure.
         body = self._label_body("logfile", "exit /b %VTAI_LOG_RC%")
         self.assertTrue(body.startswith('set "VTAI_LOG_RC=%ERRORLEVEL%"\n'))
-        self.assertIn('>>"%VTAI_SETUP_LOG%" echo [%TIME%] %~1', body)
+        # through a variable: a user name with "&" would split the line
+        self.assertIn('>>"%VTAI_SETUP_LOG%" echo [%TIME%] !VTAI_LOG_MSG!', body)
 
     def test_player_runtime_paths(self):
         self.assertIn(r'set "MPV_DIR=%INSTALL_DIR%\mpv-runtime"', self.text)
@@ -181,26 +187,23 @@ class WindowsInstallerStaticTests(unittest.TestCase):
         self.assertNotIn("exit /b 1", body)
 
     def test_both_uninstall_lists_remove_python_mpv(self):
-        # Full list: right before its last line; custom menu: its own prompt.
-        self.assertIn("    mpv python-mpv ^\n    yt-dlp edge-tts deep-translator pydub pyloudnorm "
-                      "soundfile sacremoses sentencepiece\n", self.flat)
-        self.assertIn('if /i "!Q_MPV!"=="Y" call :pip_remove mpv python-mpv', self.text)
+        self.assertEqual(self._names("PKG_PLAYER"), ["mpv", "python-mpv"])
+        self.assertIn("%PKG_PLAYER%", self._variable("PKG_ALL"))
+        self.assertIn('if /i "!Q_MPV!"=="Y" call :pip_remove %PKG_PLAYER%', self.text)
 
     def test_pip_is_asked_to_remove_only_installed_packages(self):
         # The lists keep legacy names (basicsr, python-mpv, dlib-bin): pip printed
         # "WARNING: Skipping basicsr as it is not installed" for each missing one.
         self.assertNotIn("-m pip uninstall", self.text)
         body = self._label_body("pip_remove", "exit /b")
-        self.assertIn("metadata.distributions()", body)
+        self.assertIn("metadata.distributions(", body)
         self.assertIn("re.sub(r'[-_.]+', '-', name).lower()", body)  # pip's name normalization
-        self.assertIn("'-m', 'pip', 'uninstall', '-y', *present", body)
+        self.assertIn("'-m', 'pip', 'uninstall', '-y', *names", body)
+        self.assertIn("for names in (present, twice) if names", body)
         self.assertTrue(body.rstrip().endswith("%*"))
         full = self._label_body("remove_python_packages_all", "exit /b 0")
-        self.assertIn("call :pip_remove ^", full)
+        self.assertIn("call :pip_remove %PKG_ALL%\n", full)
         self.assertNotIn("2>nul\n", full[full.index("call :pip_remove"):])  # real pip errors stay visible
-        # the custom Wav2Lip entry removes the same packages as the full list
-        self.assertIn('if /i "!Q_W2L!"=="Y" call :pip_remove new-basicsr basicsr facexlib dlib dlib-bin\n', self.flat)
-        self.assertIn("new-basicsr basicsr facexlib dlib dlib-bin ^", full)
 
     def test_per_user_cleanup_removes_every_app_folder_and_nothing_else(self):
         # The app's own per-user folders: config + logs (Roaming), data with the
@@ -219,18 +222,178 @@ class WindowsInstallerStaticTests(unittest.TestCase):
             self.assertNotIn(f'rmdir /S /Q "{parent}"', self.text)
 
     def test_uninstall_removes_the_saved_keys_before_the_packages(self):
-        self.assertIn(":remove_saved_keys", self.text)
-        self.assertIn("keyring.delete_password('VideoTranslatorAI',u)", self.text)
-        for user in ("'hf_token'", "'elevenlabs_api_key'"):
-            self.assertIn(user, self.text)
+        # Without Python: a second account has none left after a full uninstall.
+        body = self._label_body("remove_saved_keys", "exit /b 0")
+        self.assertNotIn("PYTHON", body)
+        self.assertIn("in (VideoTranslatorAI hf_token@VideoTranslatorAI elevenlabs_api_key@VideoTranslatorAI) "
+                      "do cmdkey /delete:%%K", body)
         full = self.text[self.text.index(":uninst_full"):self.text.index(":uninst_user")]
         self.assertLess(full.index("call :remove_saved_keys"),
                         full.index("call :remove_python_packages_all"))
         self.assertIn("call :remove_saved_keys", self.text[self.text.index(":uninst_user"):
                                                            self.text.index(":uninst_custom")])
 
-    def test_model_cache_filter_covers_marian(self):
-        self.assertEqual(self.text.count("whisper XTTS coqui wav2vec pyannote opus-mt"), 2)
+    # -- packages: the uninstall lists against the requirement profiles --
+
+    def _variable(self, name):
+        values = re.findall(rf'^set "{name}=(.*)"$', self.flat, re.M)
+        self.assertEqual(len(values), 1, name)
+        return values[0]
+
+    def _names(self, name):
+        """The words of a list variable, with its %OTHER% lists expanded."""
+        return re.sub(r"%(\w+)%", lambda ref: " ".join(self._names(ref[1])), self._variable(name)).split()
+
+    @staticmethod
+    def _profile(path):
+        lines = (line.strip() for line in path.read_text(encoding="utf-8").splitlines())
+        return {re.split(r"[\s<>=!~;\[]", line)[0] for line in lines if line and line[0] not in "#-"}
+
+    def test_every_package_of_the_profiles_is_removed_or_kept_on_purpose(self):
+        profiles = [path for path in sorted((ROOT / "requirements").glob("*.txt")) if path.name != "dev.txt"]
+        self.assertGreaterEqual(len(profiles), 5)
+        removed, kept = set(self._names("PKG_ALL")), set(self._names("PKG_SHARED"))
+        self.assertFalse(removed & kept)
+        for path in profiles:
+            with self.subTest(profile=path.name):
+                self.assertEqual(self._profile(path) - removed - kept, set(),
+                                 "add it to a PKG_ group of setup_windows.bat, or to PKG_SHARED")
+        self.assertIn("%PKG_SHARED%", self.flat[self.flat.index("\n:uninst_done\n"):])
+
+    def test_the_custom_menu_offers_every_group_of_the_full_list(self):
+        groups = set(re.findall(r'^set "(PKG_\w+)=', self.flat, re.M)) - {"PKG_ALL", "PKG_SHARED"}
+        self.assertEqual(set(re.findall(r"%(PKG_\w+)%", self._variable("PKG_ALL"))), groups)
+        offered = re.findall(r'^if /i "!Q_\w+!"=="Y" call :pip_remove %(PKG_\w+)%$', self.flat, re.M)
+        self.assertEqual(sorted(offered), sorted(groups))
+
+    def test_validation_covers_the_profiles(self):
+        modules = {"yt-dlp": "yt_dlp", "edge-tts": "edge_tts", "faster-whisper": "faster_whisper",
+                   "deep-translator": "deep_translator"}
+        imports = re.search(r'-c "import (torch, faster_whisper[^"]*)"', self.text)[1].split(", ")
+        # torchcodec is optional at run time; audioop-lts is only for Python 3.13
+        for name in self._profile(ROOT / "requirements/core.txt") - {"torchcodec", "audioop-lts"}:
+            with self.subTest(package=name):
+                self.assertIn(modules.get(name, name), imports)
+        for module in imports:
+            self.assertIn(f"call :check_module {module} ", self.text)
+        body = self._label_body("check_profiles", "goto :eof")
+        for profile in ("CORE", "GPU", "OPTIONAL", "WAV2LIP", "PLAYER"):
+            self.assertIn(f'"%{profile}_REQUIREMENTS%"', body)
+        self.assertIn("call :check_profiles\n", self._label_body("validate_install", ":check_module"))
+
+    def test_lip_sync_does_not_depend_on_the_voice_cloning_packages(self):
+        line = next(line for line in self.lines if "pip install" in line and "new-basicsr" in line)
+        for name in self._profile(ROOT / "requirements/wav2lip.txt") - {"dlib"}:  # dlib: its own step
+            with self.subTest(package=name):
+                self.assertIn(f" {name} ", line)
+        # librosa takes these arguments by keyword only
+        self.assertIn("'mel(sr=hp.sample_rate, n_fft=hp.n_fft,'", self.text)
+
+    def test_uninstall_uses_the_python_the_packages_were_installed_into(self):
+        # The first python on PATH can be the Store stub or another version.
+        for label, end in (("remove_python_packages_all", "exit /b 0"), ("remove_hub_blobs", "exit /b 0"),
+                           ("remove_user_site_packages", "exit /b 0")):
+            with self.subTest(label=label):
+                self.assertIn("call :uninst_find_python", self._label_body(label, end))
+        self.assertIn("call :uninst_find_python", self.flat[self.flat.index("\n:uninst_custom\n"):
+                                                            self.flat.index("\n:uninst_done\n")])
+
+    # -- models: only the ones of the app, in every place they can be --
+
+    def test_the_model_lists_cover_every_model_of_the_app(self):
+        source = "\n".join(path.read_text(encoding="utf-8") for path in (ROOT / "videotranslator").glob("*.py"))
+        catalog = (ROOT / "videotranslator/model_catalog.py").read_text(encoding="utf-8")
+        repos = set(re.findall(r'repo="([\w.-]+/[\w.-]*whisper[\w.-]*)"', catalog))
+        repos |= set(re.findall(r'"(pyannote/[\w.-]+)"', source))
+        self.assertGreaterEqual(len(repos), 7)
+        # what Demucs and Coqui take from the Hub, and the parts of the pyannote pipeline
+        repos |= {"adefossez/HTDemucs", "tts-hub/XTTS-v2", "coqui/XTTS-v2", "pyannote/segmentation-3.0",
+                  "pyannote/wespeaker-voxceleb-resnet34-LM", "pyannote/speaker-diarization-community-1"}
+        repos |= {leg.model for legs in EN_LEGS.values() for leg in legs if leg}
+        names = {"models--" + name for name in self._names("HUB_MODELS")}
+        prefix = "models--" + self._variable("HUB_PREFIX")
+        marian = set()
+        for repo in repos:
+            folder = "models--" + repo.replace("/", "--")
+            with self.subTest(repo=repo):
+                self.assertTrue(folder in names or folder.startswith(prefix))
+            marian |= {folder} if folder.startswith(prefix) else set()
+        self.assertGreater(len(marian), 20)
+        # Whole names: a fine-tune of the user or a model of another program stays.
+        self.assertEqual(names - {"models--" + repo.replace("/", "--") for repo in repos}, set())
+        self.assertIn('for %%N in (%HUB_MODELS%) do if /i "%%~nxM"=="models--%%N"', self.text)
+        self.assertIn('findstr /i /b "models--%HUB_PREFIX%"', self.text)
+        xtts = re.search(r'"(tts_models/[\w/-]+)"', source)[1]
+        self.assertEqual(self._variable("XTTS_MODEL"), xtts.replace("/", "--"))
+
+    def test_models_are_removed_for_all_users_and_for_the_current_one(self):
+        self.assertIn(r'call :remove_profile_models "%%~U" "%%~U\AppData\Local\tts"', self.text)
+        self.assertIn(r'call :remove_profile_models "%USERPROFILE%" "%LOCALAPPDATA%\tts"', self.text)
+        self.assertEqual(self.flat.count("\ncall :remove_moved_models\n"), 2)
+        body = self._label_body("remove_moved_models", "exit /b 0")
+        for variable in ("XDG_CACHE_HOME", "HF_HOME", "HF_HUB_CACHE", "HUGGINGFACE_HUB_CACHE", "TORCH_HOME",
+                         "PYANNOTE_CACHE", "TTS_HOME", "XDG_DATA_HOME"):
+            with self.subTest(variable=variable):
+                self.assertIn(f"%{variable}%", body)
+
+    def test_the_current_user_mode_needs_no_administrator(self):
+        # Elevating, a standard user becomes another account with other keys.
+        self.assertIn('if "%IS_ADMIN%"=="0" if /i not "%MODE%"=="uninstall" (', self.text)
+        menu = self._label_body("uninst_menu", ":uninst_full")
+        stop = menu.index('if "%IS_ADMIN%"=="0" goto uninst_menu')
+        self.assertLess(menu.index("goto uninst_user"), stop)
+        self.assertLess(stop, menu.index("goto uninst_full"))
+        self.assertLess(stop, menu.index("goto uninst_custom"))
+
+    def test_every_removal_step_is_called(self):
+        self.assertEqual(self._names("TORCH_MODELS"), ["955717e8-8726e21a.th", "s3fd-619a316812.pth"])
+        for label, lines in (
+            ("remove_profile_models", (r'call :remove_hub_models "%~1\.cache\huggingface\hub"',
+                                       r'call :remove_torch_models "%~1\.cache\torch"',
+                                       'call :remove_tts_models "%~2"')),
+            ("remove_torch_models", ("in (%TORCH_MODELS%)", r'call :remove_hub_models "%~1\pyannote"')),
+            ("remove_hub_models", (r'if exist "%~1\blobs\.huggingface-shared-blobs" call :remove_hub_blobs "%~1"',)),
+            ("remove_ffmpeg_path", ("call :remove_ffmpeg_user_path",)),
+            ("remove_user_cache_current", ("call :remove_ffmpeg_user_path", 'call :remove_temp_leftovers "%TEMP%"')),
+            ("remove_user_caches_all", (r'call :remove_temp_leftovers "%%~U\AppData\Local\Temp"',)),
+            ("uninst_user", ("call :remove_user_site_packages",)),
+            ("uninst_find_python", ("py -3.11 -c",)),
+        ):
+            body = self.flat[self.flat.index(f"\n:{label}\n"):]
+            body = body[:re.search(r"\n:[a-z]\w*\n", body[1:]).start() + 1]
+            for line in lines:
+                with self.subTest(label=label, line=line):
+                    self.assertIn(line, body)
+
+    def test_incomplete_downloads_are_not_taken_as_present(self):
+        clone = self._label_body("step_wav2lip_clone", ":step_wav2lip_repo_done")
+        self.assertLess(clone.index('rmdir /S /Q "%WAV2LIP_REPO%"'), clone.index("git clone"))
+        self.assertIn("call :wav2lip_model_ok\nif not errorlevel 1 (", self.flat)
+        self.assertIn(r'if exist "%FFMPEG_DIR%\ffmpeg.exe" if exist "%FFMPEG_DIR%\ffprobe.exe" (', self.flat)
+
+    def test_the_wav2lip_repo_is_adapted_to_the_installed_librosa(self):
+        line = next(line for line in self.lines if "path.write_text(new" in line)
+        code = re.search(r'-c "([^"]*)"', line)[1]
+        with tempfile.TemporaryDirectory() as tmp:
+            audio = Path(tmp, "audio.py")
+            audio.write_text("return librosa.filters.mel(hp.sample_rate, hp.n_fft, n_mels=hp.num_mels)", "utf-8")
+            for _ in range(2):
+                subprocess.run([sys.executable, "-c", code, str(audio)], check=True)
+                self.assertEqual(audio.read_text("utf-8"), "return librosa.filters.mel("
+                                 "sr=hp.sample_rate, n_fft=hp.n_fft, n_mels=hp.num_mels)")
+
+    def test_shared_caches_are_never_deleted_whole(self):
+        for line in self.lines:
+            if re.search(r"rmdir /S", line, re.I):
+                with self.subTest(line=line.strip()):
+                    self.assertNotRegex(line, r'(?i)\\(\.cache|huggingface|hub|torch|checkpoints|tts|\.local|bin)"')
+                    self.assertNotRegex(line, r'(?i)"%(HF_HOME|HF_HUB_CACHE|TORCH_HOME|TTS_HOME|XDG_\w+)%"')
+
+    def test_a_downloaded_release_in_the_profile_is_not_a_legacy_install(self):
+        body = self._label_body("remove_legacy_dir", "exit /b 0")
+        self.assertLess(body.index(r'if exist "%~1\VideoTranslatorAI\setup_windows.bat"'),
+                        body.index("rmdir /S /Q"))
+        self.assertEqual(len(re.findall(r'rmdir /S /Q "[^"]*(?:~U|~1|USERPROFILE%)\\VideoTranslatorAI"', self.text)), 1)
 
     def test_pipeline_and_torch_install_from_canonical_profiles(self):
         body = self.flat[self.flat.index('\n:step_install_deps\n'):
