@@ -73,6 +73,11 @@ class SplitSentencesTests(unittest.TestCase):
             ("de", "Am 3. Oktober kam Dr. Meier, z.B. Hans."),
             ("de", "Die Stadt wurde 753 v. Chr. gegr\u00fcndet."),
             ("de", "Viele Tiere, z. B. Hunde, kosten 3 Mio. Euro."),
+            ("de", "Die Firma, d. h. Herr M\u00fcller, zahlt 80 Euro inkl. Fr\u00fchst\u00fcck."),
+            ("de", "Viele St\u00e4dte, u. a. Berlin, sind max. 5 Stunden entfernt."),
+            ("en", "Martin Luther King Jr. Day is on Fifth Ave. North."),
+            ("es", "Vive en la Av. Libertador de Caracas."),
+            ("cs", "P\u0159i\u0161el MUDr. Nov\u00e1k."),
             ("es", "El presidente de EE. UU. vino en 44 a. C. a Roma."),
             ("fr", "C\u00e9sar est mort en 44 av. J.-C. \u00e0 Rome."),
             ("sv", "Det var 44 f. Kr. i Rom."),
@@ -88,6 +93,7 @@ class SplitSentencesTests(unittest.TestCase):
     def test_ordinary_words_that_look_like_abbreviations_split(self):
         self._check("en", "No.", "I can't do one more rep.", "Then we rest.")
         self._check("sv", "Han skar sig.", "Hon kom.")
+        self._check("de", "Das ist Max.", "Er kommt.")
         self._check("sv", "Vad ska vi vara i.", "Hon kom.")
         self._check("fr", "Il y en a.", "Oui, bien s\u00fbr.")
         self._check("en", "I was born in 1990.", "Then we moved.")
@@ -99,6 +105,12 @@ class SplitSentencesTests(unittest.TestCase):
         self._check("hi", "\u092f\u0939 \u0920\u0940\u0915 \u0939\u0948\u0964", "\u0935\u0939 \u0917\u092f\u093e\u0964")
         self._check("ar", "\u0647\u0644 \u0623\u0646\u062a \u0647\u0646\u0627\u061f", "\u0646\u0639\u0645.")
         self._check("el", "\u03a4\u03b9 \u03ba\u03ac\u03bd\u03b5\u03b9\u03c2;", "\u039a\u03b1\u03bb\u03ac.")
+
+    def test_marks_and_straight_quotes_stay_with_their_sentence(self):
+        text = '\u4ed6\u8bf4\uff1a"\u6211\u4eec\u53bb\u5317\u4eac\u3002"\u7136\u540e\u8d70\u4e86\u3002'
+        self.assertEqual(split_sentences(text, "zh"), [text])
+        self._check("zh", '"\u4f60\u597d\u3002"\u4ed6\u8bf4\u3002', '"\u518d\u89c1\u3002"', sep="")
+        self._check("ar", "\u0645\u0627\u0630\u0627 \u062a\u0641\u0639\u0644\u061f!", "\u0627\u062e\u0631\u062c.")
 
     def test_japanese_quotation_stays_whole(self):
         text = "\u300c\u884c\u304f\u3002\u5f85\u3063\u3066\u3002\u300d\u3068\u8a00\u3063\u305f\u3002"

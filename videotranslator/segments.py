@@ -66,13 +66,13 @@ _TRAILING_PUNCT_RE = re.compile(r"[\s\.,;:?!\"\'\)\]\}…]+$")
 _ABBREVIATIONS_ANY = frozenset("Dr Mr Mrs Ms Prof St vs".split())
 _ABBREVIATIONS: dict[str, frozenset[str]] = {
     lang: frozenset(words.split()) for lang, words in {
-        "cs": "p dr prof ing mgr sv ul gen tzv",
+        "cs": "p dr prof ing mgr sv ul gen tzv MUDr JUDr PhDr RNDr Bc doc",
         "da": "dr prof hr fr sct ca",
-        "de": "dr prof hr fr nr bzw ca sog evtl Mio Mrd Tsd",
+        "de": "dr prof hr fr nr bzw ca sog evtl inkl exkl zzgl bzgl vgl Mio Mrd Tsd",
         "el": "κ δρ καθ οδ",
         "en": "Gen Col Capt Lt Sgt Rev Gov Sen Rep Pres Hon Mt Ft Inc Ltd Co Corp "
-              "Adm Maj Cmdr Cdr Pvt Cpl Brig",
-        "es": "sr sra srta dr dra prof lic ing gral ud uds dña sta sto EE",
+              "Adm Maj Cmdr Cdr Pvt Cpl Brig Jr Sr Ave Blvd",
+        "es": "sr sra srta dr dra prof lic ing gral ud uds dña sta sto EE Av Arq",
         "fr": "mm dr prof av ap",
         "hi": "डॉ",
         "hu": "dr prof ifj özv",
@@ -95,7 +95,7 @@ _ABBREVIATIONS: dict[str, frozenset[str]] = {
 # language; before a word they are ordinary sentence ends ("No. I can't.").
 _ABBREVIATIONS_BEFORE_NUMBER = frozenset(
     "no nr num n° fig figs pp pag vol ch cap sec art ca approx tel kl abs str "
-    "jan feb mar apr jun jul aug sep sept oct nov dec".split())
+    "max min jan feb mar apr jun jul aug sep sept oct nov dec".split())
 # Languages that write ordinals with a dot ("am 3. Oktober").
 _DOT_ORDINAL_LANGS = frozenset(("cs", "da", "de", "fi", "hu", "nb", "no", "pl", "tr"))
 
@@ -105,12 +105,13 @@ _SENTENCE_END_RE = re.compile(
     r"(?P<mark>[.!?;\u037e\u2026]+)[\"'\u2018-\u201f\u00ab\u00bb)\]]*\s+"
     r"(?=(?:[\"'\u2018\u201c\u201e\u00ab(\[\u00bf\u00a1\u2013\u2014-]\s*)*(?P<next>\w))"
     # Full-width marks, dandas and the Arabic question mark need no space.
-    r"|[\u3002\uff01\uff1f\uff61\u0964\u06d4\u061f]+\s*(?=\S)"
+    r"|[\u3002\uff01\uff1f\uff61\u0964\u06d4\u061f]+[!?]*\s*(?=\S)"
     # "!" and "?" glued to the next CJK sentence.
     rf"|[!?]+(?=[{_CJK}])"
 )
 _NON_CJK_LETTER_RE = re.compile(rf"[^\W\d_{_CJK}]")
 _SPACED_ABBREVIATION_RE = re.compile(r"(?:[^\W\d_]|Chr|Kr)\.")
+_SPACED_LETTERS_RE = re.compile(r"(?<!\w)[^\W\d_]\.\s+[^\W\d_]$")
 _DOTTED_TOKEN_RE = re.compile(r"\w\.[^\W\d_]{1,2}")
 _CJK_QUOTES = ("\u300c\u300d", "\u300e\u300f", "\u201c\u201d", "\uff08\uff09", "()")
 
@@ -122,7 +123,7 @@ def _is_sentence_end(piece: str, match: re.Match, lang: str) -> bool:
     mark = match.group("mark")
     if mark is None:
         # Never cut inside a quotation: the sentence goes on after it.
-        return all(piece.count(a) <= piece.count(b) for a, b in _CJK_QUOTES)
+        return piece.count('"') % 2 == 0 and all(piece.count(a) <= piece.count(b) for a, b in _CJK_QUOTES)
     if (";" in mark or "\u037e" in mark) and lang != "el":
         return False                            # only Greek ends questions so
     first = match.group("next")
@@ -135,9 +136,10 @@ def _is_sentence_end(piece: str, match: re.Match, lang: str) -> bool:
         return False
     if _NON_CJK_LETTER_RE.fullmatch(token):
         # Initials: "J. Smith". A lowercase letter is usually a word (Swedish
-        # "i"), unless an abbreviation goes on after it: "z. B.", "44 a. C.".
+        # "i"), unless it is part of an abbreviation: "z. B.", "44 a. C.", "d. h.".
         rest = match.string[match.end():]
-        if not token.islower() or first.isdigit() or _SPACED_ABBREVIATION_RE.match(rest):
+        if not token.islower() or first.isdigit() or _SPACED_ABBREVIATION_RE.match(rest) \
+                or _SPACED_LETTERS_RE.search(piece):
             return token == "I" and lang == "en"
     if lang in _DOT_ORDINAL_LANGS and re.fullmatch(r"\d{1,3}", token):
         return False
