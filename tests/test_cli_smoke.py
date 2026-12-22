@@ -1,6 +1,7 @@
 import contextlib
 import io
 import subprocess
+import shutil
 import sys
 import tempfile
 import unittest
@@ -275,14 +276,25 @@ class CliSmokeTests(unittest.TestCase):
 
     def test_translate_batch_goes_on_after_a_url_that_fails(self):
         gone, good = "https://youtu.be/gone", "https://youtu.be/good"
-        with tempfile.NamedTemporaryFile(suffix=".mp4") as video:
+        with tempfile.TemporaryDirectory() as tmp:
+            video = Path(tmp) / "local.mp4"     # closed: Windows cannot read it while open
+            video.write_bytes(b"")
             calls, folders, code, out = self._run_translate(
-                ["--batch", gone, good, video.name],
+                ["--batch", gone, good, str(video)],
                 download_errors={gone: Exception("ERROR: Video unavailable")})
         self.assertEqual([call["content"] for call in calls], [good.encode(), b""])
         self.assertEqual(code, 1)
         self.assertIn(f"Translation failed for {gone}: Exception: ERROR: Video unavailable", out)
         self.assertEqual([f for f in folders if Path(f).exists()], [])
+
+    def test_a_download_that_cannot_be_deleted_is_not_a_failed_translation(self):
+        # On Windows an antivirus can still hold the file.
+        tempfile.gettempdir()       # its first call deletes a probe file
+        with mock.patch("os.unlink", side_effect=PermissionError("in use")):
+            calls, folders, code, out = self._run_translate(["https://youtu.be/abc"])
+        self.addCleanup(shutil.rmtree, folders[0], ignore_errors=True)
+        self.assertEqual((len(calls), code), (1, 0))
+        self.assertNotIn("Translation failed", out)
 
     def test_translate_url_removes_the_download_when_the_pipeline_fails(self):
         calls, folders, code, out = self._run_translate(
@@ -357,11 +369,12 @@ class CliSmokeTests(unittest.TestCase):
                     mock.patch.object(legacy, "translate_video",
                                       side_effect=TtsUnavailableError("no voice")), \
                     contextlib.redirect_stdout(io.StringIO()) as out:
-                inputs = ["--batch", video.name, video.name] if batch else [video.name]
+                inputs = ["--batch", video.name, video.name, "missing.mp4"] if batch else [video.name]
                 with self.assertRaises(SystemExit) as ctx:
                     _cli([*inputs, "--lang-target", "it"])
                 self.assertEqual(ctx.exception.code, 1)
-                self.assertIn("[!] no voice", out.getvalue())
+                # A failed file does not stop the others of the batch.
+                self.assertEqual(out.getvalue().count("[!] no voice"), 2 if batch else 1)
 
 
 if __name__ == "__main__":

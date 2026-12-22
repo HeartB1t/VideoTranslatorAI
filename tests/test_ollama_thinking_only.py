@@ -56,6 +56,10 @@ class ThinkingOnlyTests(unittest.TestCase):
     def test_older_daemon_is_read_off_the_template(self):
         self.assertTrue(self._check({"capabilities": CAPABILITIES, "template": TEMPLATE_4B}))
         self.assertFalse(self._check({"capabilities": CAPABILITIES, "template": TEMPLATE_8B}))
+        # Usual Jinja order: the empty block first, the open tag in the else.
+        self.assertFalse(self._check({"template": (
+            "{% if enable_thinking is false %}{{ '<think>\\n\\n</think>\\n\\n' }}"
+            "{% else %}{{ '<think>\\n' }}{% endif %}")}))
         self.assertFalse(self._check({"capabilities": CAPABILITIES, "template": "{{ .Prompt }}"}))
         self.assertFalse(self._check({"capabilities": CAPABILITIES, "template": TEMPLATE_4B_INSTRUCT}))
 

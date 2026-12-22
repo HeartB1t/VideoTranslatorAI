@@ -147,7 +147,7 @@ def translate_with_ollama(
         is_qwen3 = thinking = True
         print(
             f"     ! {model} always reasons before it answers: it can take minutes "
-            f"per segment on a CPU. qwen3:8b does not and is much faster.",
+            f"per segment on a CPU. qwen3:4b-instruct and qwen3:8b do not.",
             flush=True,
         )
     # `thinking` is only meaningful for Qwen3 (other models ignore the flag).
@@ -242,8 +242,8 @@ def translate_with_ollama(
             global_context=_global_context,
         )
 
-    # Failures in a row of a model that always reasons: each can cost minutes.
-    _slow_failures = 0
+    # A model that always reasons can spend minutes on a line and not answer.
+    _no_answer = _answers = 0
 
     def _call_ollama(prompt: str, num_predict: int, think: bool = thinking) -> str:
         if is_qwen3:
@@ -348,7 +348,7 @@ def translate_with_ollama(
                 flush=True,
             )
             _global_context = None
-            _slow_failures += 1
+            _no_answer += isinstance(_ctx_err, requests.Timeout)
 
     for i, seg in enumerate(segments):
         text = (seg.get("text") or "").strip()
@@ -606,13 +606,16 @@ def translate_with_ollama(
                         flush=True,
                     )
             except Exception as e:
-                # Every segment could wait for the full timeout: let the caller
-                # switch engine now instead of hours later.
-                _slow_failures += 1
-                if thinking_only and _slow_failures >= 2:
+                if isinstance(e, requests.Timeout) or str(e) == "empty response":
+                    _no_answer += 1
+                else:
+                    _answers += 1
+                # Let the caller switch engine now instead of hours later, but
+                # not when most of the lines did get an answer.
+                if thinking_only and _no_answer >= 2 and _no_answer > _answers:
                     raise RuntimeError(
                         f"{model} always reasons before it answers and is too slow "
-                        f"on this PC ({e}); pick qwen3:8b instead"
+                        f"on this PC ({e}); pick qwen3:4b-instruct or qwen3:8b instead"
                     ) from e
                 failed += 1
                 fb_text = None
@@ -639,7 +642,7 @@ def translate_with_ollama(
                 # translation, so they share the same flag.
                 _add_quality_flag(seg, _FLAG_TRANSLATION_FALLBACK)
             else:
-                _slow_failures = 0
+                _answers += 1
 
         total_src_chars += len(text)
         total_tgt_chars += len(tr)

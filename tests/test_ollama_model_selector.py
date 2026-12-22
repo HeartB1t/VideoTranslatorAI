@@ -82,6 +82,12 @@ class SelectCompatibleModelTests(unittest.TestCase):
             "qwen3:14b",
         )
 
+    def test_same_size_prefers_the_instruct_tag(self):
+        self.assertEqual(
+            select_compatible_model("qwen3:8b", ["qwen3:4b", "qwen3:4b-instruct"]),
+            "qwen3:4b-instruct",
+        )
+
     def test_none_requested_goes_to_preferred_families(self):
         avail = ["llama3:8b", "qwen2.5:14b"]
         self.assertEqual(

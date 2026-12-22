@@ -91,7 +91,17 @@ class TranslationProblemTests(unittest.TestCase):
         self.assertEqual(translation_problem(
             "Stuff it into you, his belly counseled him.", source, "en", "it"), UNTRANSLATED)
 
+    def test_a_copied_short_line_is_caught(self):
+        for text, src in (("Where are you going?", "en"), ("What do you want?", "en"),
+                          ("Die Katze schläft im Garten.", "de"), ("Dove stai andando?", "it"),
+                          ("你去哪里？", "zh"), ("Куда ты идёшь?", "ru")):
+            for tgt in ("fr", "es", "ar"):
+                with self.subTest(text=text, tgt=tgt):
+                    self.assertIsNotNone(translation_problem(text, text, src, tgt))
+
     def test_an_answer_in_another_script_is_caught(self):
+        self.assertEqual(translation_problem(
+            "你好，我的朋友。", "Hello, my friend.", "en", "it"), WRONG_SCRIPT)
         self.assertEqual(translation_problem(
             SENTENCES["zh-CN"], "Hello, how are you?", "en", "it"), WRONG_SCRIPT)
         self.assertEqual(translation_problem(
@@ -105,6 +115,20 @@ class TranslationProblemTests(unittest.TestCase):
                 with self.subTest(tgt=tgt, leak=leak[:30]):
                     self.assertEqual(
                         translation_problem(text, "Buonasera a tutti.", "it", tgt), REASONING)
+
+    def test_reasoning_openings_are_caught_in_every_target_but_english(self):
+        for leak in ("We are given an English text to translate to French.",
+                     "Okay, so I need to translate the given English text into French.",
+                     "Okay, let me check this. The French translation keeps the negation, so"):
+            for tgt in ("it", "fr", "es", "de", "pt", "ja"):
+                with self.subTest(tgt=tgt, leak=leak[:30]):
+                    self.assertEqual(translation_problem(
+                        leak, "I do not like this cake.", "en", tgt), REASONING)
+
+    def test_an_acronym_or_name_in_latin_letters_passes(self):
+        for output in ("NHK", "NASA", "iPhone 15"):
+            with self.subTest(output=output):
+                self.assertIsNone(translation_problem(output, "エヌエイチケー", "ja", "ru"))
 
     def test_lines_identical_in_both_languages_pass(self):
         for text in SAME_IN_EVERY_LANGUAGE:
@@ -123,6 +147,9 @@ class TranslationProblemTests(unittest.TestCase):
             ("The user can enter the password here.", "用户可以在这里输入密码。", "zh"),
             ("The user clicks the button and the page opens.",
              "ユーザーがボタンを押すとページが開きます。", "ja"),
+            ("First, the user needs to log in to the admin panel, open the permission settings, "
+             "tick every option they are going to need, and then restart the service to apply it.",
+             "首先用户要登录后台，打开权限设置，勾选所需选项，然后重启服务。", "zh"),
         ):
             with self.subTest(output=output):
                 self.assertIsNone(translation_problem(output, source, src, "en"))
@@ -135,6 +162,7 @@ class TranslationProblemTests(unittest.TestCase):
              "The song is called all you need is love."),
             ("Il presente: I am, you are, he is, she is.",
              "The present: I am, you are, he is, she is."),
+            ("Let me love you è la mia canzone preferita.", "Let me love you is my favourite song."),
             ("In russo grazie si dice спасибо.", "In Russian thanks is спасибо."),
         ):
             with self.subTest(output=output):

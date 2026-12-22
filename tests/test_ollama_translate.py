@@ -162,6 +162,19 @@ class TranslateWithOllamaTests(unittest.TestCase):
                               model="qwen3:4b", health=(True, "", "qwen3:4b"))
                 self.assertLessEqual(len(fake.payloads), 5)
 
+    def test_model_that_always_reasons_survives_isolated_failures(self):
+        # Two lines without an answer, or handed back as they are, must not throw
+        # away the ones already translated.
+        source = "Where are you going?"
+        for failure in (requests.ReadTimeout("read timeout=360"), source):
+            with self.subTest(failure=failure):
+                fake = _FakeThinkingOnly(translate=lambda p: next(answers, failure))
+                answers = iter(["Dove vai?"] * 4)
+                out = self._run([_seg(source) for _ in range(7)], fake, model="qwen3:4b",
+                                health=(True, "", "qwen3:4b"))
+                self.assertEqual([e["text_tgt"] for e in out], ["Dove vai?"] * 4 + [source] * 3)
+                self.assertEqual(out[6]["_quality_flags"], [FLAG_TRANSLATION_FALLBACK])
+
     def test_timeouts_of_other_models_stay_per_segment(self):
         fake = _FakeOllama(translate=lambda p: requests.ReadTimeout("read timeout=120"))
         out = self._run([_seg("Hello there.") for _ in range(4)], fake)

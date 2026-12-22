@@ -375,6 +375,7 @@ def _cli(argv: Sequence[str] | None = None) -> None:
         # Only a local path that does not exist is a "file not found".
         if not is_probable_url(f) and not os.path.exists(f):
             print(f"[!] File not found: {f}")
+            failed += 1
             continue
         # A local path becomes absolute, so a name like "-weird.mp4" is never
         # read as an option by the ffmpeg steps downstream (URLs pass through).
@@ -428,7 +429,7 @@ def _cli(argv: Sequence[str] | None = None) -> None:
             run_translation_job(job, runner=legacy.translate_video)
         except (TranslationUnavailableError, TtsUnavailableError) as exc:
             print(f"[!] {exc}", flush=True)
-            sys.exit(1)
+            failed += 1
     if failed:
         sys.exit(1)
 

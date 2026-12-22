@@ -605,7 +605,7 @@ class OllamaLiveTranslator:
         return ", ".join(parts)
 
     def translate(self, text: str, *, context=(), timeout_s: float = 8.0) -> Outcome:
-        from .ollama_guard import translation_problem
+        from .ollama_guard import REASONING, translation_problem
         from .ollama_prompt import build_translation_prompt
         from .ollama_runtime import _ollama_strip_preamble
         start = self._clock()
@@ -623,7 +623,9 @@ class OllamaLiveTranslator:
             if not out and self._thinking_only:
                 # Still reasoning when the budget ran out: too slow, not broken.
                 return Outcome(text, False, self._clock() - start, error="timeout")
-            if not out or translation_problem(out, text, *self._langs):
+            # An untranslated line is shown as it is: three errors in a row would
+            # pause the translation, and a guest may already speak the target language.
+            if not out or translation_problem(out, text, *self._langs) == REASONING:
                 return Outcome(text, False, self._clock() - start, error="error")
             return Outcome(out, True, self._clock() - start)
         except Exception as exc:            # noqa: BLE001 - never raises to the caller

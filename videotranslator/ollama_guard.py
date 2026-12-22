@@ -23,11 +23,7 @@ _OPENING_RE = re.compile(
     r"(?:the user\b|we (?:are given|need to|have to)\b|i (?:need|have) to\b|let me\b|let'?s\b|let us\b)",
     re.IGNORECASE,
 )
-_TASK_RE = re.compile(
-    r"\bthe user (?:wants|needs|is asking|asked|asks|gave|provided)\b|\baudio slot\b"
-    r"|\b(?:dubbing|previous|italian) translation\b|\btranslation request\b",
-    re.IGNORECASE,
-)
+_TASK_RE = re.compile(r"\btranslat\w+|\bdubbing\b|\baudio slot\b", re.IGNORECASE)
 _URL_RE = re.compile(r"\S*(?:://|www\.)\S*", re.IGNORECASE)
 _WORD_RE = re.compile(r"[^\W\d_]+")
 _LATIN = "A-Za-z\u00c0-\u024f\u1e00-\u1eff"
@@ -43,13 +39,16 @@ def _norm(code: str | None) -> str:
     return "da" if base in ("no", "nb", "nn") else base     # often spelled alike
 
 
-def _is_sentence(text: str) -> bool:
-    """At least four different ordinary words: names and titles are capitalised, and the
-    scripts without capitals count about two letters as one word."""
-    words = set(_WORD_RE.findall(text))
-    lower = sum(1 for word in words if word.islower())
-    caseless = sum(len(word) for word in words if not (word.islower() or word.lower() != word))
-    return lower + caseless // 2 >= 4
+def _is_reasoning(text: str, source_text: str, target: str) -> bool:
+    opening = _OPENING_RE.match(text)
+    if not opening:
+        return False
+    about_the_task = bool(_TASK_RE.search(text))
+    if target == "en":
+        # A speaker may really say this: leaked reasoning is much longer.
+        return about_the_task and len(text) > max(120, 4 * len(source_text))
+    # Elsewhere only a quote of the source can open in English like this.
+    return about_the_task or opening.group().casefold() not in source_text.casefold()
 
 
 def translation_problem(
@@ -58,15 +57,21 @@ def translation_problem(
     """Why ``output`` cannot be the translation of ``source_text``, or None."""
     text = _URL_RE.sub(" ", output or "").strip()
     source, target = _norm(source_lang), _norm(target_lang)
-    # In English a speaker may really say this: leaked reasoning is much longer.
-    if (_OPENING_RE.match(text) and _TASK_RE.search(text)
-            and (target != "en" or len(text) > max(120, 4 * len(source_text)))):
+    if _is_reasoning(text, source_text, target):
         return REASONING
-    if not source_text or not _is_sentence(text) or source == target:
+    if not source_text or source == target:
         return None
+    # Names, titles and acronyms are capitalised, and stay as they are.
+    words = set(_WORD_RE.findall(text))
+    ordinary = sum(1 for word in words if word.islower() and len(word) > 1)
+    caseless = sum(len(word) for word in words if word.lower() == word.upper())
+    sentence = (ordinary >= 4 or (ordinary >= 2 and text[-1] in ".!?\u2026")
+                or caseless >= 8)
     answer, original = (" ".join(_WORD_RE.findall(t.casefold())) for t in (text, source_text))
-    if source not in ("", "auto") and answer in original:
+    copied = answer in original
+    if copied and sentence and source not in ("", "auto"):
         return UNTRANSLATED
-    if not re.search(f"[{_SCRIPT_LETTERS.get(target, _LATIN)}]", text):
+    if ((ordinary or caseless >= 2) and (not copied or sentence or caseless >= 2)
+            and not re.search(f"[{_SCRIPT_LETTERS.get(target, _LATIN)}]", text)):
         return WRONG_SCRIPT
     return None

@@ -318,13 +318,16 @@ class OllamaLiveTranslatorTests(unittest.TestCase):
         self.assertNotIn("/no_think", sent[-1]["prompt"])
         self.assertIn("too slow for live", tr.describe({"models": []}))
 
-    def test_leaked_reasoning_and_source_text_are_not_shown(self):
-        for bad in ("Okay, let me tackle this dubbing translation request. The user wants",
-                    self.LINE):
-            with self.subTest(bad=bad):
-                _tr, out, sent = self._live_with_daemon({}, lambda p, bad=bad: {"response": bad})
-                self.assertEqual((out.ok, out.error, out.text), (False, "error", self.LINE))
-                self.assertEqual(len(sent), 2)          # warm-up + one call: no retry
+    def test_leaked_reasoning_is_not_shown(self):
+        leak = "Okay, let me tackle this dubbing translation request. The user wants"
+        _tr, out, sent = self._live_with_daemon({}, lambda p: {"response": leak})
+        self.assertEqual((out.ok, out.error, out.text), (False, "error", self.LINE))
+        self.assertEqual(len(sent), 2)          # warm-up + one call: no retry
+
+    def test_a_line_left_as_it_is_does_not_count_as_an_engine_error(self):
+        # Three errors in a row pause the live translation.
+        _tr, out, _sent = self._live_with_daemon({}, lambda p: {"response": self.LINE})
+        self.assertEqual((out.ok, out.error, out.text), (True, None, self.LINE))
 
     def test_describe_says_load_time_and_cpu_share(self):
         tr = OllamaLiveTranslator(model="qwen3:32b", health_check=self._ok_health,

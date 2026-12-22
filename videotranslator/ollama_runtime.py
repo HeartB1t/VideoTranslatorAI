@@ -163,6 +163,7 @@ def _ollama_thinking_only(api_url: str, model: str, timeout: float = 10.0) -> bo
     With ``think: false`` such a model writes its reasoning in the answer. An
     unreachable daemon or an unknown model counts as False.
     """
+    import re as _re
     import requests
     try:
         r = requests.post(f"{loopback_ipv4(api_url)}/api/show",
@@ -172,8 +173,12 @@ def _ollama_thinking_only(api_url: str, model: str, timeout: float = 10.0) -> bo
         modes = info.get("thinking")
         if isinstance(modes, dict) and isinstance(modes.get("values"), list):
             return bool(modes["values"]) and False not in modes["values"]
-        # No modes listed: such a template ends by opening <think>, never closed.
-        _, tag, tail = (info.get("template") or "").rpartition("<think>")
+        # No modes listed: such a template ends by opening <think>, never closed,
+        # and has no empty block, which is how the others switch reasoning off.
+        template = (info.get("template") or "").replace("\\n", "\n")
+        if _re.search(r"<think>\s*</think>", template):
+            return False
+        _, tag, tail = template.rpartition("<think>")
         return bool(tag) and "</think>" not in tail
     except Exception:
         return False

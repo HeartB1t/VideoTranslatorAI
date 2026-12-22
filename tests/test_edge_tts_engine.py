@@ -153,6 +153,27 @@ class EdgeTtsAllTests(unittest.TestCase):
             self.assertEqual(os.listdir(tmp_str), ["seg_0001.mp3"])
         self.assertEqual(len([line for line in logs if "2/4 TTS segments failed" in line]), 1)
 
+    def _attempts(self, works):
+        """How many of 100 segments are tried when ``works(text)`` says which succeed."""
+        tried = []
+
+        async def runner(text, voice, path, rate="+0%"):
+            tried.append(text)
+            await asyncio.sleep(0)
+            if works(text):
+                Path(path).write_bytes(b"mp3")
+
+        with tempfile.TemporaryDirectory() as tmp_str:
+            asyncio.run(tts_all([{"text_tgt": f"frase {i}"} for i in range(100)], "voice",
+                                tmp_str, "+0%", segment_runner=runner, log=lambda *a, **k: None))
+        return len(tried)
+
+    def test_no_connection_gives_up_early(self):
+        self.assertLess(self._attempts(lambda text: False), 20)
+
+    def test_failures_after_a_success_never_give_up(self):
+        self.assertEqual(self._attempts(lambda text: text == "frase 0"), 100)
+
     def test_generate_tts_uses_runner_and_logs(self):
         logs = []
 

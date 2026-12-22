@@ -477,6 +477,10 @@ class SilentVoiceTests(unittest.TestCase):
                 self._run(["uno", "due"], engine, (None, None))
             self.mux.assert_not_called()
 
+    def test_cloning_engine_that_loses_most_sentences_degrades_to_edge(self):
+        self._run(["ok"] * 5, "xtts", (b"wav", None, None, None, None))
+        self.assertTrue(all(name.endswith(".mp3") for name in self.calls["files"]))
+
     def test_cloning_engine_with_some_audio_is_kept(self):
         self._run(["uno", "due"], "xtts", (None, b"wav"))
         self.assertEqual(self.calls["files"], ["seg_0000.wav", "seg_0001.wav"])
