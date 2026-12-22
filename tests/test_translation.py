@@ -460,6 +460,19 @@ class OllamaEverySegmentFailedTests(unittest.TestCase):
         self.assertEqual(segs[0]["_quality_flags"], [FLAG_WHISPER_SUSPICIOUS])
         self.assertNotIn("_quality_flags", segs[1])
 
+    def test_ollama_stopping_halfway_leaves_no_flag_on_google_lines(self):
+        segs = self._segs("hello", "world")
+
+        def stops(segments, *_args, **_kwargs):
+            add_quality_flag(segments[0], FLAG_TRANSLATION_FALLBACK)
+            raise RuntimeError("too slow on this PC")
+
+        with mock.patch(f"{__name__}._fake_ollama_translator", return_value=stops):
+            result = self._run(segs, None)
+        self.assertEqual([s["text_tgt"] for s in result], ["google:hello", "google:world"])
+        for seg in result:
+            self.assertNotIn("_quality_flags", seg)
+
     def test_partial_failure_keeps_the_ollama_result(self):
         def translate(text):
             if text == "two":

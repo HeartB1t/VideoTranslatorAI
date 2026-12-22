@@ -61,7 +61,7 @@ UI_STRINGS = {
         "label_ollama_model": "Modello:",
         "label_ollama_url":   "URL Ollama:",
         "hint_ollama":        (
-            "Default: qwen3:8b (raccomandato) - qwen3:4b leggero (~3 GB), "
+            "Default: qwen3:8b (raccomandato) - qwen3:4b-instruct leggero (~3 GB), "
             "qwen3:14b qualità superiore (~9 GB), qwen2.5:7b-instruct retrocompat. "
             "Richiede Ollama installato"
         ),
@@ -210,7 +210,7 @@ UI_STRINGS = {
         "label_ollama_model": "Model:",
         "label_ollama_url":   "Ollama URL:",
         "hint_ollama":        (
-            "Default: qwen3:8b (recommended) - qwen3:4b lightweight (~3 GB), "
+            "Default: qwen3:8b (recommended) - qwen3:4b-instruct lightweight (~3 GB), "
             "qwen3:14b higher quality (~9 GB), qwen2.5:7b-instruct legacy. "
             "Requires Ollama installed"
         ),
@@ -412,7 +412,7 @@ UI_STRINGS = {
         "engine_ollama": "LLM Ollama (محلي، موصى به - ترجمات موجزة للدبلجة)",
         "label_ollama_model": "النموذج:",
         "label_ollama_url": "عنوان Ollama:",
-        "hint_ollama": "افتراضي: qwen3:8b (موصى به) - qwen3:4b خفيف (~3 جيجابايت)، qwen3:14b جودة أعلى (~9 جيجابايت)، qwen2.5:7b-instruct قديم. يتطلب تثبيت Ollama",
+        "hint_ollama": "افتراضي: qwen3:8b (موصى به) - qwen3:4b-instruct خفيف (~3 جيجابايت)، qwen3:14b جودة أعلى (~9 جيجابايت)، qwen2.5:7b-instruct قديم. يتطلب تثبيت Ollama",
         "opt_ollama_thinking":  "🧠 وضع التفكير (أبطأ، ترجمات أفضل)",
         "hint_ollama_thinking": "يتداول خطوة بخطوة، ~10x أبطأ ولكن يقلل من أخطاء التعابير والقواعد",
         "msg_ollama_unavailable": (
@@ -558,7 +558,7 @@ UI_STRINGS = {
         "engine_ollama": "Ollama LLM(本地,推荐 - 简洁的配音翻译)",
         "label_ollama_model": "模型:",
         "label_ollama_url": "Ollama URL:",
-        "hint_ollama": "默认: qwen3:8b(推荐) - qwen3:4b 轻量级(~3 GB), qwen3:14b 更高质量(~9 GB), qwen2.5:7b-instruct 旧版本。需要安装 Ollama",
+        "hint_ollama": "默认: qwen3:8b(推荐) - qwen3:4b-instruct 轻量级(~3 GB), qwen3:14b 更高质量(~9 GB), qwen2.5:7b-instruct 旧版本。需要安装 Ollama",
         "opt_ollama_thinking":  "🧠 思考模式 (更慢，翻译更好)",
         "hint_ollama_thinking": "逐步推敲，慢约10倍，但能减少习语和语法错误",
         "msg_ollama_unavailable": (
@@ -704,7 +704,7 @@ UI_STRINGS = {
         "engine_ollama": "LLM Ollama (lokální, doporučeno - stručné překlady pro dabing)",
         "label_ollama_model": "Model:",
         "label_ollama_url": "URL Ollama:",
-        "hint_ollama": "Výchozí: qwen3:8b (doporučeno) - qwen3:4b odlehčený (~3 GB), qwen3:14b vyšší kvalita (~9 GB), qwen2.5:7b-instruct starší. Vyžaduje nainstalovaný Ollama",
+        "hint_ollama": "Výchozí: qwen3:8b (doporučeno) - qwen3:4b-instruct odlehčený (~3 GB), qwen3:14b vyšší kvalita (~9 GB), qwen2.5:7b-instruct starší. Vyžaduje nainstalovaný Ollama",
         "opt_ollama_thinking":  "🧠 Režim přemýšlení (pomalejší, lepší překlady)",
         "hint_ollama_thinking": "Zvažuje krok za krokem, ~10x pomalejší, ale snižuje chyby v idiomech a gramatice",
         "msg_ollama_unavailable": (
@@ -850,7 +850,7 @@ UI_STRINGS = {
         "engine_ollama": "LLM Ollama (lokal, anbefalet - koncise oversættelser til dubbing)",
         "label_ollama_model": "Model:",
         "label_ollama_url": "Ollama URL:",
-        "hint_ollama": "Standard: qwen3:8b (anbefalet) - qwen3:4b let (~3 GB), qwen3:14b højere kvalitet (~9 GB), qwen2.5:7b-instruct ældre. Kræver Ollama installeret",
+        "hint_ollama": "Standard: qwen3:8b (anbefalet) - qwen3:4b-instruct let (~3 GB), qwen3:14b højere kvalitet (~9 GB), qwen2.5:7b-instruct ældre. Kræver Ollama installeret",
         "opt_ollama_thinking":  "🧠 Tænketilstand (langsommere, bedre oversættelser)",
         "hint_ollama_thinking": "Overvejer trin for trin, ~10x langsommere, men reducerer idiom-/grammatikfejl",
         "msg_ollama_unavailable": (
@@ -996,7 +996,7 @@ UI_STRINGS = {
         "engine_ollama": "LLM Ollama (lokaal, aanbevolen - beknopte vertalingen voor nasynchronisatie)",
         "label_ollama_model": "Model:",
         "label_ollama_url": "Ollama-URL:",
-        "hint_ollama": "Standaard: qwen3:8b (aanbevolen) - qwen3:4b licht (~3 GB), qwen3:14b hogere kwaliteit (~9 GB), qwen2.5:7b-instruct legacy. Vereist Ollama geïnstalleerd",
+        "hint_ollama": "Standaard: qwen3:8b (aanbevolen) - qwen3:4b-instruct licht (~3 GB), qwen3:14b hogere kwaliteit (~9 GB), qwen2.5:7b-instruct legacy. Vereist Ollama geïnstalleerd",
         "opt_ollama_thinking":  "🧠 Denkmodus (langzamer, betere vertalingen)",
         "hint_ollama_thinking": "Overweegt stap voor stap, ~10x langzamer maar minder idioom- en grammaticafouten",
         "msg_ollama_unavailable": (
@@ -1142,7 +1142,7 @@ UI_STRINGS = {
         "engine_ollama": "LLM Ollama (paikallinen, suositeltu - tiiviit käännökset dubbaukseen)",
         "label_ollama_model": "Malli:",
         "label_ollama_url": "Ollaman URL:",
-        "hint_ollama": "Oletus: qwen3:8b (suositeltu) - qwen3:4b kevyt (~3 GB), qwen3:14b parempi laatu (~9 GB), qwen2.5:7b-instruct vanha. Vaatii Ollaman asennuksen",
+        "hint_ollama": "Oletus: qwen3:8b (suositeltu) - qwen3:4b-instruct kevyt (~3 GB), qwen3:14b parempi laatu (~9 GB), qwen2.5:7b-instruct vanha. Vaatii Ollaman asennuksen",
         "opt_ollama_thinking":  "🧠 Ajattelutila (hitaampi, parempia käännöksiä)",
         "hint_ollama_thinking": "Harkitsee vaiheittain, ~10x hitaampi mutta vähentää idiomi- ja kielioppivirheitä",
         "msg_ollama_unavailable": (
@@ -1288,7 +1288,7 @@ UI_STRINGS = {
         "engine_ollama": "LLM Ollama (local, recommandé - traductions concises pour le doublage)",
         "label_ollama_model": "Modèle :",
         "label_ollama_url": "URL Ollama :",
-        "hint_ollama": "Par défaut : qwen3:8b (recommandé) - qwen3:4b léger (~3 Go), qwen3:14b qualité supérieure (~9 Go), qwen2.5:7b-instruct hérité. Nécessite Ollama installé",
+        "hint_ollama": "Par défaut : qwen3:8b (recommandé) - qwen3:4b-instruct léger (~3 Go), qwen3:14b qualité supérieure (~9 Go), qwen2.5:7b-instruct hérité. Nécessite Ollama installé",
         "opt_ollama_thinking":  "🧠 Mode réflexif (plus lent, meilleures traductions)",
         "hint_ollama_thinking": "Délibère étape par étape, ~10x plus lent mais réduit les erreurs d'idiomes et de grammaire",
         "msg_ollama_unavailable": (
@@ -1434,7 +1434,7 @@ UI_STRINGS = {
         "engine_ollama": "LLM Ollama (lokal, empfohlen - präzise Übersetzungen für Synchronisation)",
         "label_ollama_model": "Modell:",
         "label_ollama_url": "Ollama-URL:",
-        "hint_ollama": "Standard: qwen3:8b (empfohlen) - qwen3:4b leichtgewichtig (~3 GB), qwen3:14b höhere Qualität (~9 GB), qwen2.5:7b-instruct älter. Erfordert installiertes Ollama",
+        "hint_ollama": "Standard: qwen3:8b (empfohlen) - qwen3:4b-instruct leichtgewichtig (~3 GB), qwen3:14b höhere Qualität (~9 GB), qwen2.5:7b-instruct älter. Erfordert installiertes Ollama",
         "opt_ollama_thinking":  "🧠 Denkmodus (langsamer, bessere Übersetzungen)",
         "hint_ollama_thinking": "Überlegt Schritt für Schritt, ~10x langsamer, reduziert aber Idiom- und Grammatikfehler",
         "msg_ollama_unavailable": (
@@ -1580,7 +1580,7 @@ UI_STRINGS = {
         "engine_ollama": "LLM Ollama (τοπικό, συνιστώμενο - συνοπτικές μεταφράσεις για μεταγλώττιση)",
         "label_ollama_model": "Μοντέλο:",
         "label_ollama_url": "URL Ollama:",
-        "hint_ollama": "Προεπιλογή: qwen3:8b (συνιστάται) - qwen3:4b ελαφρύ (~3 GB), qwen3:14b υψηλότερη ποιότητα (~9 GB), qwen2.5:7b-instruct παλιό. Απαιτείται εγκατεστημένο Ollama",
+        "hint_ollama": "Προεπιλογή: qwen3:8b (συνιστάται) - qwen3:4b-instruct ελαφρύ (~3 GB), qwen3:14b υψηλότερη ποιότητα (~9 GB), qwen2.5:7b-instruct παλιό. Απαιτείται εγκατεστημένο Ollama",
         "opt_ollama_thinking":  "🧠 Λειτουργία σκέψης (πιο αργή, καλύτερες μεταφράσεις)",
         "hint_ollama_thinking": "Συλλογίζεται βήμα-βήμα, ~10x πιο αργή αλλά μειώνει λάθη ιδιωμάτων/γραμματικής",
         "msg_ollama_unavailable": (
@@ -1726,7 +1726,7 @@ UI_STRINGS = {
         "engine_ollama": "LLM Ollama (स्थानीय, अनुशंसित - डबिंग के लिए संक्षिप्त अनुवाद)",
         "label_ollama_model": "मॉडल:",
         "label_ollama_url": "Ollama URL:",
-        "hint_ollama": "डिफ़ॉल्ट: qwen3:8b (अनुशंसित) - qwen3:4b हल्का (~3 GB), qwen3:14b उच्च गुणवत्ता (~9 GB), qwen2.5:7b-instruct पुराना। Ollama स्थापित होना आवश्यक",
+        "hint_ollama": "डिफ़ॉल्ट: qwen3:8b (अनुशंसित) - qwen3:4b-instruct हल्का (~3 GB), qwen3:14b उच्च गुणवत्ता (~9 GB), qwen2.5:7b-instruct पुराना। Ollama स्थापित होना आवश्यक",
         "opt_ollama_thinking":  "🧠 थिंकिंग मोड (धीमा, बेहतर अनुवाद)",
         "hint_ollama_thinking": "चरण-दर-चरण विचार करता है, ~10x धीमा लेकिन मुहावरे/व्याकरण की गलतियाँ कम करता है",
         "msg_ollama_unavailable": (
@@ -1872,7 +1872,7 @@ UI_STRINGS = {
         "engine_ollama": "Ollama LLM (helyi, ajánlott - tömör fordítások szinkronizáláshoz)",
         "label_ollama_model": "Modell:",
         "label_ollama_url": "Ollama URL:",
-        "hint_ollama": "Alapértelmezett: qwen3:8b (ajánlott) - qwen3:4b könnyű (~3 GB), qwen3:14b jobb minőség (~9 GB), qwen2.5:7b-instruct régi. Telepített Ollama szükséges",
+        "hint_ollama": "Alapértelmezett: qwen3:8b (ajánlott) - qwen3:4b-instruct könnyű (~3 GB), qwen3:14b jobb minőség (~9 GB), qwen2.5:7b-instruct régi. Telepített Ollama szükséges",
         "opt_ollama_thinking":  "🧠 Gondolkodó mód (lassabb, jobb fordítások)",
         "hint_ollama_thinking": "Lépésről lépésre mérlegel, ~10x lassabb, de csökkenti az idióma- és nyelvtani hibákat",
         "msg_ollama_unavailable": (
@@ -2018,7 +2018,7 @@ UI_STRINGS = {
         "engine_ollama": "LLM Ollama (lokal, direkomendasikan - terjemahan ringkas untuk dubbing)",
         "label_ollama_model": "Model:",
         "label_ollama_url": "URL Ollama:",
-        "hint_ollama": "Default: qwen3:8b (direkomendasikan) - qwen3:4b ringan (~3 GB), qwen3:14b kualitas lebih tinggi (~9 GB), qwen2.5:7b-instruct lawas. Memerlukan Ollama terinstal",
+        "hint_ollama": "Default: qwen3:8b (direkomendasikan) - qwen3:4b-instruct ringan (~3 GB), qwen3:14b kualitas lebih tinggi (~9 GB), qwen2.5:7b-instruct lawas. Memerlukan Ollama terinstal",
         "opt_ollama_thinking":  "🧠 Mode berpikir (lebih lambat, terjemahan lebih baik)",
         "hint_ollama_thinking": "Mempertimbangkan langkah demi langkah, ~10x lebih lambat tetapi mengurangi kesalahan idiom/tata bahasa",
         "msg_ollama_unavailable": (
@@ -2164,7 +2164,7 @@ UI_STRINGS = {
         "engine_ollama": "Ollama LLM(ローカル、推奨 - 吹き替え用の簡潔な翻訳)",
         "label_ollama_model": "モデル:",
         "label_ollama_url": "Ollama URL:",
-        "hint_ollama": "デフォルト: qwen3:8b(推奨) - qwen3:4b 軽量(~3 GB)、qwen3:14b 高品質(~9 GB)、qwen2.5:7b-instruct レガシー。Ollama のインストールが必要",
+        "hint_ollama": "デフォルト: qwen3:8b(推奨) - qwen3:4b-instruct 軽量(~3 GB)、qwen3:14b 高品質(~9 GB)、qwen2.5:7b-instruct レガシー。Ollama のインストールが必要",
         "opt_ollama_thinking":  "🧠 思考モード（低速、より高品質な翻訳）",
         "hint_ollama_thinking": "段階的に検討、約10倍遅いがイディオム・文法エラーを削減",
         "msg_ollama_unavailable": (
@@ -2310,7 +2310,7 @@ UI_STRINGS = {
         "engine_ollama": "Ollama LLM (로컬, 권장 - 더빙용 간결한 번역)",
         "label_ollama_model": "모델:",
         "label_ollama_url": "Ollama URL:",
-        "hint_ollama": "기본값: qwen3:8b (권장) - qwen3:4b 경량 (~3 GB), qwen3:14b 고품질 (~9 GB), qwen2.5:7b-instruct 레거시. Ollama 설치 필요",
+        "hint_ollama": "기본값: qwen3:8b (권장) - qwen3:4b-instruct 경량 (~3 GB), qwen3:14b 고품질 (~9 GB), qwen2.5:7b-instruct 레거시. Ollama 설치 필요",
         "opt_ollama_thinking":  "🧠 사고 모드 (느림, 더 나은 번역)",
         "hint_ollama_thinking": "단계별로 숙고, 약 10배 느리지만 관용구/문법 오류 감소",
         "msg_ollama_unavailable": (
@@ -2456,7 +2456,7 @@ UI_STRINGS = {
         "engine_ollama": "LLM Ollama (lokal, anbefalt - konsise oversettelser for dubbing)",
         "label_ollama_model": "Modell:",
         "label_ollama_url": "Ollama URL:",
-        "hint_ollama": "Standard: qwen3:8b (anbefalt) - qwen3:4b lett (~3 GB), qwen3:14b høyere kvalitet (~9 GB), qwen2.5:7b-instruct eldre. Krever Ollama installert",
+        "hint_ollama": "Standard: qwen3:8b (anbefalt) - qwen3:4b-instruct lett (~3 GB), qwen3:14b høyere kvalitet (~9 GB), qwen2.5:7b-instruct eldre. Krever Ollama installert",
         "opt_ollama_thinking":  "🧠 Tenkemodus (tregere, bedre oversettelser)",
         "hint_ollama_thinking": "Vurderer trinn for trinn, ~10x tregere men reduserer idiom-/grammatikkfeil",
         "msg_ollama_unavailable": (
@@ -2602,7 +2602,7 @@ UI_STRINGS = {
         "engine_ollama": "LLM Ollama (lokalny, zalecany - zwięzłe tłumaczenia do dubbingu)",
         "label_ollama_model": "Model:",
         "label_ollama_url": "URL Ollama:",
-        "hint_ollama": "Domyślnie: qwen3:8b (zalecane) - qwen3:4b lekki (~3 GB), qwen3:14b wyższa jakość (~9 GB), qwen2.5:7b-instruct starszy. Wymaga zainstalowanego Ollama",
+        "hint_ollama": "Domyślnie: qwen3:8b (zalecane) - qwen3:4b-instruct lekki (~3 GB), qwen3:14b wyższa jakość (~9 GB), qwen2.5:7b-instruct starszy. Wymaga zainstalowanego Ollama",
         "opt_ollama_thinking":  "🧠 Tryb myślenia (wolniejszy, lepsze tłumaczenia)",
         "hint_ollama_thinking": "Rozważa krok po kroku, ~10x wolniej, ale zmniejsza błędy w idiomach i gramatyce",
         "msg_ollama_unavailable": (
@@ -2748,7 +2748,7 @@ UI_STRINGS = {
         "engine_ollama": "LLM Ollama (local, recomendado - traduções concisas para dublagem)",
         "label_ollama_model": "Modelo:",
         "label_ollama_url": "URL do Ollama:",
-        "hint_ollama": "Padrão: qwen3:8b (recomendado) - qwen3:4b leve (~3 GB), qwen3:14b qualidade superior (~9 GB), qwen2.5:7b-instruct legado. Requer Ollama instalado",
+        "hint_ollama": "Padrão: qwen3:8b (recomendado) - qwen3:4b-instruct leve (~3 GB), qwen3:14b qualidade superior (~9 GB), qwen2.5:7b-instruct legado. Requer Ollama instalado",
         "opt_ollama_thinking":  "🧠 Modo pensante (mais lento, traduções melhores)",
         "hint_ollama_thinking": "Delibera passo a passo, ~10x mais lento mas reduz erros de idiomas/gramática",
         "msg_ollama_unavailable": (
@@ -2894,7 +2894,7 @@ UI_STRINGS = {
         "engine_ollama": "LLM Ollama (local, recomandat - traduceri concise pentru dublaj)",
         "label_ollama_model": "Model:",
         "label_ollama_url": "URL Ollama:",
-        "hint_ollama": "Implicit: qwen3:8b (recomandat) - qwen3:4b ușor (~3 GB), qwen3:14b calitate superioară (~9 GB), qwen2.5:7b-instruct vechi. Necesită Ollama instalat",
+        "hint_ollama": "Implicit: qwen3:8b (recomandat) - qwen3:4b-instruct ușor (~3 GB), qwen3:14b calitate superioară (~9 GB), qwen2.5:7b-instruct vechi. Necesită Ollama instalat",
         "opt_ollama_thinking":  "🧠 Mod gândire (mai lent, traduceri mai bune)",
         "hint_ollama_thinking": "Deliberează pas cu pas, ~10x mai lent, dar reduce erorile de idiomuri/gramatică",
         "msg_ollama_unavailable": (
@@ -3040,7 +3040,7 @@ UI_STRINGS = {
         "engine_ollama": "LLM Ollama (локально, рекомендуется - лаконичные переводы для дубляжа)",
         "label_ollama_model": "Модель:",
         "label_ollama_url": "URL Ollama:",
-        "hint_ollama": "По умолчанию: qwen3:8b (рекомендуется) - qwen3:4b лёгкий (~3 ГБ), qwen3:14b более высокое качество (~9 ГБ), qwen2.5:7b-instruct устаревший. Требуется установленный Ollama",
+        "hint_ollama": "По умолчанию: qwen3:8b (рекомендуется) - qwen3:4b-instruct лёгкий (~3 ГБ), qwen3:14b более высокое качество (~9 ГБ), qwen2.5:7b-instruct устаревший. Требуется установленный Ollama",
         "opt_ollama_thinking":  "🧠 Режим рассуждения (медленнее, переводы лучше)",
         "hint_ollama_thinking": "Обдумывает шаг за шагом, ~10x медленнее, но уменьшает ошибки идиом/грамматики",
         "msg_ollama_unavailable": (
@@ -3186,7 +3186,7 @@ UI_STRINGS = {
         "engine_ollama": "LLM Ollama (local, recomendado - traducciones concisas para doblaje)",
         "label_ollama_model": "Modelo:",
         "label_ollama_url": "URL de Ollama:",
-        "hint_ollama": "Por defecto: qwen3:8b (recomendado) - qwen3:4b ligero (~3 GB), qwen3:14b mayor calidad (~9 GB), qwen2.5:7b-instruct heredado. Requiere Ollama instalado",
+        "hint_ollama": "Por defecto: qwen3:8b (recomendado) - qwen3:4b-instruct ligero (~3 GB), qwen3:14b mayor calidad (~9 GB), qwen2.5:7b-instruct heredado. Requiere Ollama instalado",
         "opt_ollama_thinking":  "🧠 Modo de pensamiento (más lento, mejores traducciones)",
         "hint_ollama_thinking": "Delibera paso a paso, ~10x más lento pero reduce errores de modismos/gramática",
         "msg_ollama_unavailable": (
@@ -3332,7 +3332,7 @@ UI_STRINGS = {
         "engine_ollama": "LLM Ollama (lokal, rekommenderas - koncisa översättningar för dubbning)",
         "label_ollama_model": "Modell:",
         "label_ollama_url": "Ollama URL:",
-        "hint_ollama": "Standard: qwen3:8b (rekommenderas) - qwen3:4b lätt (~3 GB), qwen3:14b högre kvalitet (~9 GB), qwen2.5:7b-instruct äldre. Kräver installerat Ollama",
+        "hint_ollama": "Standard: qwen3:8b (rekommenderas) - qwen3:4b-instruct lätt (~3 GB), qwen3:14b högre kvalitet (~9 GB), qwen2.5:7b-instruct äldre. Kräver installerat Ollama",
         "opt_ollama_thinking":  "🧠 Tänkeläge (långsammare, bättre översättningar)",
         "hint_ollama_thinking": "Överväger steg för steg, ~10x långsammare men minskar idiom-/grammatikfel",
         "msg_ollama_unavailable": (
@@ -3478,7 +3478,7 @@ UI_STRINGS = {
         "engine_ollama": "LLM Ollama (yerel, önerilen - dublaj için özlü çeviriler)",
         "label_ollama_model": "Model:",
         "label_ollama_url": "Ollama URL:",
-        "hint_ollama": "Varsayılan: qwen3:8b (önerilen) - qwen3:4b hafif (~3 GB), qwen3:14b daha yüksek kalite (~9 GB), qwen2.5:7b-instruct eski. Ollama kurulu olmasını gerektirir",
+        "hint_ollama": "Varsayılan: qwen3:8b (önerilen) - qwen3:4b-instruct hafif (~3 GB), qwen3:14b daha yüksek kalite (~9 GB), qwen2.5:7b-instruct eski. Ollama kurulu olmasını gerektirir",
         "opt_ollama_thinking":  "🧠 Düşünme modu (daha yavaş, daha iyi çeviriler)",
         "hint_ollama_thinking": "Adım adım değerlendirir, ~10x daha yavaş ancak deyim/dilbilgisi hatalarını azaltır",
         "msg_ollama_unavailable": (
@@ -3624,7 +3624,7 @@ UI_STRINGS = {
         "engine_ollama": "LLM Ollama (локально, рекомендовано - лаконічні переклади для дубляжу)",
         "label_ollama_model": "Модель:",
         "label_ollama_url": "URL Ollama:",
-        "hint_ollama": "За замовчуванням: qwen3:8b (рекомендовано) - qwen3:4b легка (~3 ГБ), qwen3:14b вища якість (~9 ГБ), qwen2.5:7b-instruct застаріла. Потрібен встановлений Ollama",
+        "hint_ollama": "За замовчуванням: qwen3:8b (рекомендовано) - qwen3:4b-instruct легка (~3 ГБ), qwen3:14b вища якість (~9 ГБ), qwen2.5:7b-instruct застаріла. Потрібен встановлений Ollama",
         "opt_ollama_thinking":  "🧠 Режим міркування (повільніше, кращі переклади)",
         "hint_ollama_thinking": "Обмірковує крок за кроком, ~10x повільніше, але зменшує помилки ідіом/граматики",
         "msg_ollama_unavailable": (
@@ -3770,7 +3770,7 @@ UI_STRINGS = {
         "engine_ollama": "LLM Ollama (cục bộ, khuyến nghị - bản dịch ngắn gọn cho lồng tiếng)",
         "label_ollama_model": "Mô hình:",
         "label_ollama_url": "URL Ollama:",
-        "hint_ollama": "Mặc định: qwen3:8b (khuyến nghị) - qwen3:4b nhẹ (~3 GB), qwen3:14b chất lượng cao hơn (~9 GB), qwen2.5:7b-instruct cũ. Yêu cầu đã cài Ollama",
+        "hint_ollama": "Mặc định: qwen3:8b (khuyến nghị) - qwen3:4b-instruct nhẹ (~3 GB), qwen3:14b chất lượng cao hơn (~9 GB), qwen2.5:7b-instruct cũ. Yêu cầu đã cài Ollama",
         "opt_ollama_thinking":  "🧠 Chế độ tư duy (chậm hơn, dịch tốt hơn)",
         "hint_ollama_thinking": "Cân nhắc từng bước, chậm ~10x nhưng giảm lỗi thành ngữ/ngữ pháp",
         "msg_ollama_unavailable": (

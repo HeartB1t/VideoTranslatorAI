@@ -157,6 +157,28 @@ def _ollama_health_check(
     return True, warning, resolved
 
 
+def _ollama_thinking_only(api_url: str, model: str, timeout: float = 10.0) -> bool:
+    """True when the model reasons whatever ``think`` says (Qwen3 Thinking-2507).
+
+    With ``think: false`` such a model writes its reasoning in the answer. An
+    unreachable daemon or an unknown model counts as False.
+    """
+    import requests
+    try:
+        r = requests.post(f"{loopback_ipv4(api_url)}/api/show",
+                          json={"model": model}, timeout=timeout)
+        r.raise_for_status()
+        info = r.json()
+        modes = info.get("thinking")
+        if isinstance(modes, dict) and isinstance(modes.get("values"), list):
+            return bool(modes["values"]) and False not in modes["values"]
+        # No modes listed: such a template ends by opening <think>, never closed.
+        _, tag, tail = (info.get("template") or "").rpartition("<think>")
+        return bool(tag) and "</think>" not in tail
+    except Exception:
+        return False
+
+
 def _ollama_strip_preamble(text: str) -> str:
     """Strip typical LLM response artifacts so XTTS does not synthesise
     preambles/disclaimers/notes as audio (which causes atempo outliers).
@@ -204,6 +226,8 @@ def _ollama_strip_preamble(text: str) -> str:
         flags=_re.IGNORECASE,
     )
     t = ORPHAN_THINK_RE.sub("", t)
+    # 0c. A template that opens <think> itself leaves only the closing tag.
+    t = _re.split(r"<\s*/\s*(?:think|thinking|reasoning)\s*>", t, flags=_re.IGNORECASE)[-1]
     t = t.strip()
 
     # 1. Unwrap markdown code fences ```...```, preserving the inner content.
@@ -1042,7 +1066,7 @@ def _ollama_pull_model(
 # Download size of the models the model box offers (Ollama library, rounded):
 # shown when asking whether to pull one.
 OLLAMA_MODEL_SIZES_GB: dict[str, float] = {
-    "qwen3:4b": 2.5, "qwen3:8b": 5.2, "qwen3:14b": 9.3, "qwen3:32b": 20.0,
+    "qwen3:4b-instruct": 2.5, "qwen3:4b": 2.5, "qwen3:8b": 5.2, "qwen3:14b": 9.3, "qwen3:32b": 20.0,
     "qwen2.5:7b-instruct": 4.7,
 }
 

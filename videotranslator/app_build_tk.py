@@ -363,7 +363,7 @@ class BuildMixin:
                 "qwen3:8b",
                 "qwen3:14b",
                 "qwen2.5:7b-instruct",
-                "qwen3:4b",
+                "qwen3:4b-instruct",
             ],
             font="VT.Mono",
         )

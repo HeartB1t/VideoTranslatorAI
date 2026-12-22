@@ -208,6 +208,8 @@ def generate_tts_xtts(
                             part2 = text[split_pos:].strip()
                             chunk1_path = out + ".part1"
                             chunk2_path = out + ".part2"
+                            # soundfile picks the format from the extension
+                            split_path = out + ".split.wav"
                             try:
                                 with tts_lock:
                                     tts_model.tts_to_file(
@@ -226,9 +228,10 @@ def generate_tts_xtts(
                                         speed=seg_speed,
                                         **xtts_kwargs,
                                     )
-                                concat_wavs([chunk1_path, chunk2_path], out)
-                                split_s = measure_wav_duration_s(out)
+                                concat_wavs([chunk1_path, chunk2_path], split_path)
+                                split_s = measure_wav_duration_s(split_path)
                                 if split_s > 0 and split_s < best_s:
+                                    shutil.move(split_path, out)
                                     log(
                                         f"       Split OK: {split_s:.1f}s "
                                         f"({split_s / predicted_s:.1f}x predicted)",
@@ -243,7 +246,7 @@ def generate_tts_xtts(
                             except Exception as exc:
                                 log(f"       Split failed for seg {i}: {exc}", flush=True)
                             finally:
-                                for tmpf in (chunk1_path, chunk2_path):
+                                for tmpf in (chunk1_path, chunk2_path, split_path):
                                     try:
                                         os.remove(tmpf)
                                     except OSError:
@@ -252,6 +255,12 @@ def generate_tts_xtts(
                         log(
                             f"       Nessun retry ha rotto il loop. "
                             f"Mantengo miglior tentativo: {best_s:.1f}s.",
+                            flush=True,
+                        )
+                    if best_s > predicted_s * 2.5:
+                        log(
+                            f"     ! XTTS segment {i} is still {best_s / predicted_s:.1f}x the expected length: "
+                            f"what exceeds its slot is cut, check this line in the video.",
                             flush=True,
                         )
             except Exception as exc:

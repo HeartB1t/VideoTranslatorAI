@@ -29,6 +29,10 @@ from .ollama_cove import (
     needs_verification as _cove_needs_verification,
     parse_verification_response as _cove_parse_verification_response,
 )
+from .ollama_guard import (
+    REASONING as _REASONING,
+    translation_problem as _translation_problem,
+)
 from .ollama_length_control import (
     build_rewrite_shorter_prompt as _build_rewrite_shorter_prompt,
     compute_target_chars as _compute_target_chars,
@@ -40,6 +44,7 @@ from .ollama_runtime import (
     _ollama_lang_name,
     _ollama_num_predict_for_segment,
     _ollama_strip_preamble,
+    _ollama_thinking_only,
 )
 from .quality_flags import (
     FLAG_LENGTH_UNFIT as _FLAG_LENGTH_UNFIT,
@@ -135,12 +140,24 @@ def translate_with_ollama(
     # Double protection: payload `think:false` (Ollama API ≥2025) +
     # /no_think suffix in the prompt (also works on older versions).
     is_qwen3 = model.lower().startswith("qwen3")
+    # A model that cannot switch reasoning off must be asked with think=true:
+    # only then Ollama keeps the reasoning out of the answer.
+    thinking_only = _ollama_thinking_only(base, model)
+    if thinking_only:
+        is_qwen3 = thinking = True
+        print(
+            f"     ! {model} always reasons before it answers: it can take minutes "
+            f"per segment on a CPU. qwen3:8b does not and is much faster.",
+            flush=True,
+        )
     # `thinking` is only meaningful for Qwen3 (other models ignore the flag).
     # For non-Qwen3 models the log label stays "standard"; for Qwen3 it reflects
     # the user's choice - thinking=True enables step-by-step deliberation
     # (~10x slower, reduces idiom/grammar errors), False keeps fast behaviour
     # with the /no_think prompt.
-    if is_qwen3:
+    if thinking_only:
+        _mode_label = "thinking (always on for this model)"
+    elif is_qwen3:
         _mode_label = f"Qwen3 {'thinking' if thinking else 'non-thinking'} (think={thinking})"
     else:
         _mode_label = "standard"
@@ -225,7 +242,10 @@ def translate_with_ollama(
             global_context=_global_context,
         )
 
-    def _call_ollama(prompt: str, num_predict: int) -> str:
+    # Failures in a row of a model that always reasons: each can cost minutes.
+    _slow_failures = 0
+
+    def _call_ollama(prompt: str, num_predict: int, think: bool = thinking) -> str:
         if is_qwen3:
             options = {
                 "temperature": 0.7,
@@ -239,6 +259,12 @@ def translate_with_ollama(
                 "top_p": 0.9,
                 "num_predict": num_predict,
             }
+        if thinking_only:
+            # Measured: 4000 tokens of reasoning for a 43-char line, while
+            # Ollama's default window can be 4096 for prompt and answer.
+            num_predict = options["num_predict"] = min(16384, max(8192, num_predict))
+            needed = len(prompt) // 3 + num_predict
+            options["num_ctx"] = min(24576, -(-needed // 8192) * 8192)
         payload = {
             "model": model,
             "prompt": prompt,
@@ -251,16 +277,36 @@ def translate_with_ollama(
         # acts as a safety fallback. With thinking=True the model deliberates
         # step-by-step: ~10x slower but reduces idiom/grammar errors.
         if is_qwen3:
-            payload["think"] = bool(thinking)
+            payload["think"] = bool(think)
         # Generous timeout: qwen3:8b / qwen2.5:7b on an RTX 3090 produces
         # ~40-80 tok/s, but on CPU-only it can drop to 2-5 tok/s. With thinking
         # enabled the model produces 3-5x more tokens (internal chain-of-thought
         # + answer), so we raise the timeout to 360 s to avoid cut-off.
-        _timeout = 360 if (is_qwen3 and thinking) else 120
+        _timeout = 360 if (is_qwen3 and think) else 120
         r = requests.post(f"{base}/api/generate", json=payload, timeout=_timeout)
         r.raise_for_status()
         data = r.json()
         return _ollama_strip_preamble(data.get("response", ""))
+
+    def _ask(prompt: str, num_predict: int, source_text: str) -> str:
+        """One answer, asked again once if it is not a translation at all."""
+        answer = _call_ollama(prompt, num_predict)
+        problem = _translation_problem(answer, source_text, source_lang, target_lang)
+        if not problem:
+            return answer
+        print(f"     ! Ollama answer rejected ({problem}): {answer[:80]!r}. Asking again.", flush=True)
+        if problem == _REASONING and is_qwen3 and not thinking:
+            answer = _call_ollama(
+                prompt.removesuffix("\n\n/no_think"),
+                _ollama_num_predict_for_segment(source_text, is_qwen3, True),
+                think=True,
+            )
+        else:
+            answer = _call_ollama(prompt, num_predict)
+        problem = _translation_problem(answer, source_text, source_lang, target_lang)
+        if problem:
+            raise RuntimeError(problem)
+        return answer
 
     # TASK 2K: document-level context. One Ollama call up front to get a
     # semantic summary of the whole transcript; injected into every per-
@@ -286,7 +332,7 @@ def translate_with_ollama(
                 _summary_predict = _ollama_num_predict_for_segment(
                     "x" * 1500, is_qwen3, thinking,
                 )
-                _summary_raw = _call_ollama(_summary_prompt, _summary_predict)
+                _summary_raw = _ask(_summary_prompt, _summary_predict, "")
                 _summary_clean = (_summary_raw or "").strip()
                 if _summary_clean:
                     _global_context = _summary_clean
@@ -302,6 +348,7 @@ def translate_with_ollama(
                 flush=True,
             )
             _global_context = None
+            _slow_failures += 1
 
     for i, seg in enumerate(segments):
         text = (seg.get("text") or "").strip()
@@ -342,7 +389,7 @@ def translate_with_ollama(
                     next_text=_next_text,
                 )
                 num_predict = _ollama_num_predict_for_segment(text, is_qwen3, thinking)
-                tr = _call_ollama(prompt, num_predict)
+                tr = _ask(prompt, num_predict, text)
                 if not tr:
                     if is_qwen3 and thinking:
                         retry_predict = _ollama_num_predict_for_segment(
@@ -353,7 +400,7 @@ def translate_with_ollama(
                             f"(num_predict={num_predict}); retrying with num_predict={retry_predict}",
                             flush=True,
                         )
-                        tr = _call_ollama(prompt, retry_predict)
+                        tr = _ask(prompt, retry_predict, text)
                         if not tr:
                             print(
                                 f"     ! Ollama thinking retry exhausted for segment #{i} "
@@ -406,15 +453,15 @@ def translate_with_ollama(
                         text, is_qwen3, thinking
                     )
                     try:
-                        tr_short = _call_ollama(rewrite_prompt, rewrite_predict)
+                        tr_short = _ask(rewrite_prompt, rewrite_predict, text)
                     except Exception as _re_err:
                         tr_short = ""
                         print(
                             f"     ! Length retry seg #{i} (iter {_retry_iter}) "
-                            f"HTTP failed: {_re_err}; keeping previous translation",
+                            f"failed: {_re_err}; keeping previous translation",
                             flush=True,
                         )
-                        # On HTTP error stop iterating: a flaky daemon would
+                        # On error stop iterating: a flaky daemon would
                         # otherwise burn the full retry budget for nothing.
                         break
                     if tr_short and len(tr_short) < len(tr):
@@ -523,7 +570,7 @@ def translate_with_ollama(
                             _cove_predict = _ollama_num_predict_for_segment(
                                 text, is_qwen3, thinking
                             )
-                            _cove_raw = _call_ollama(_cove_prompt, _cove_predict)
+                            _cove_raw = _ask(_cove_prompt, _cove_predict, text)
                             _cove_corrected, _cove_changed = (
                                 _cove_parse_verification_response(
                                     _cove_raw, original_translation=tr
@@ -559,6 +606,14 @@ def translate_with_ollama(
                         flush=True,
                     )
             except Exception as e:
+                # Every segment could wait for the full timeout: let the caller
+                # switch engine now instead of hours later.
+                _slow_failures += 1
+                if thinking_only and _slow_failures >= 2:
+                    raise RuntimeError(
+                        f"{model} always reasons before it answers and is too slow "
+                        f"on this PC ({e}); pick qwen3:8b instead"
+                    ) from e
                 failed += 1
                 fb_text = None
                 if fallback_fn is not None:
@@ -583,6 +638,8 @@ def translate_with_ollama(
                 # source kept) are lower-quality than a successful Ollama
                 # translation, so they share the same flag.
                 _add_quality_flag(seg, _FLAG_TRANSLATION_FALLBACK)
+            else:
+                _slow_failures = 0
 
         total_src_chars += len(text)
         total_tgt_chars += len(tr)
