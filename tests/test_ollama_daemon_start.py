@@ -303,6 +303,7 @@ class LinuxUserInstallTests(unittest.TestCase):
         with mock.patch.object(rt.shutil, "which", return_value=None), \
                 mock.patch.dict(os.environ, {"HOME": str(self.home)}, clear=False), \
                 mock.patch.object(rt.Path, "home", staticmethod(lambda: self.home)):
+            os.environ.pop("XDG_DATA_HOME", None)    # it would win over HOME
             found = rt._ollama_find_binary()
         self.assertEqual(found, str(self.dest / "bin" / "ollama"))
 

@@ -68,10 +68,12 @@ class ApplyLipsyncTests(unittest.TestCase):
             registered = []
             unregistered = []
             temp_at_launch = {}
+            launched = []
 
             def fake_popen(*args, **kwargs):
                 # Wav2Lip needs temp/ to exist the moment it starts.
                 temp_at_launch["exists"] = (work / "temp").is_dir()
+                launched.extend(args[0])
                 return proc
 
             result = apply_lipsync(
@@ -92,6 +94,9 @@ class ApplyLipsyncTests(unittest.TestCase):
 
         self.assertEqual(result, str(tmp / "video_lipsync.mp4"))
         self.assertTrue(temp_at_launch["exists"])      # created before launch
+        # It runs in another folder, where the caller's relative paths do not exist.
+        for option, name in (("--face", "input.mp4"), ("--audio", "dub.wav")):
+            self.assertEqual(launched[launched.index(option) + 1], os.path.abspath(name))
         self.assertEqual(registered, [proc])
         self.assertEqual(unregistered, [proc])
         self.assertFalse((work / "temp").exists())     # cleaned up after
