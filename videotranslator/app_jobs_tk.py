@@ -33,6 +33,18 @@ class JobsMixin:
             self._url_text.insert("1.0", self._s("url_placeholder"))
             self._url_text.configure(fg=_g.FG2, wrap="word")
             self._url_placeholder_active = True
+            self._fit_url_placeholder()
+
+    def _fit_url_placeholder(self, _event=None):
+        """Make the field tall enough to read the whole placeholder: the lines
+        it takes depend on the language, the text size and the system fonts."""
+        if self._url_placeholder_active:
+            field = self._url_text
+            wraps = int(field.tk.call(field, "count", "-update", "-displaylines",
+                                      "1.0", "end-1c") or 0)
+            height = max(2, wraps + 1)
+            if height != int(field.cget("height")):
+                field.configure(height=height)
 
     def _on_url_paste(self, _event=None):
         """After Tk inserts the pasted text, move its file/folder paths to the

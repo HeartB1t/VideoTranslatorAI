@@ -234,14 +234,18 @@ class JobControlsTkTests(unittest.TestCase):
             self.assertIs(app._url_text.tk_focusNext(), app._btn_download)
             self.assertIs(app._btn_download.tk_focusNext(), app._btn_stop_url)
 
-    def test_the_longest_url_placeholders_fit_the_field(self):
+    def test_the_url_placeholder_fits_the_field_in_every_language(self):
         for scale in ("normal", "xlarge"):
             with built_app({"ui_theme": "graphite", "ui_lang": "en",
                             "ui_scale": scale}) as (gui, app, _):
                 self._show(app)
                 field = app._url_text
+                if scale == "xlarge":            # a wider system font than here
+                    wide = tkfont.Font(root=app, font=field.cget("font"))
+                    wide.configure(size=int(wide.cget("size") * 1.2))
+                    field.configure(font=wide)
                 line_height = tkfont.Font(root=app, font=field.cget("font")).metrics("linespace")
-                for lang in ("de", "fr", "hu", "ro", "sv", "uk"):
+                for lang in gui.UI_STRINGS:
                     with self.subTest(scale=scale, lang=lang):
                         app._ui_lang.set(lang)
                         app._apply_lang()

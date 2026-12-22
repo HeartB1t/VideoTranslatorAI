@@ -183,6 +183,7 @@ class BuildMixin:
         self._url_text.configure(fg=_g.FG2)
         self._url_text.bind("<FocusIn>",  self._url_focus_in)
         self._url_text.bind("<FocusOut>", self._url_focus_out)
+        self._url_text.bind("<Configure>", self._fit_url_placeholder, add="+")
         # Pasted full paths of files/folders go to the input list.
         self._url_text.bind("<<Paste>>", self._on_url_paste, add="+")
         self._url_text.bind("<<PasteSelection>>", self._on_url_paste, add="+")
