@@ -452,7 +452,9 @@ def translate_video(
         if not no_subs or subs_only:
             # In --subs-only mode the subtitle file is the requested artifact,
             # so it takes precedence over a contradictory no_subs flag.
-            created_outputs.add(output_base + ".srt")
+            if segments_override is None:
+                # Subtitles corrected by hand in the editor survive a stop.
+                created_outputs.add(output_base + ".srt")
             srt_path = save_subtitles(segments, output_base)
 
         if subs_only:

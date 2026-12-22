@@ -18,6 +18,7 @@ from __future__ import annotations
 import atexit
 import contextlib
 import os
+import signal
 import subprocess
 import threading
 from collections.abc import Iterator
@@ -27,7 +28,7 @@ STOP_MESSAGE = "Job stopped by the user"
 
 _cancel_event = threading.Event()
 _tracked_lock = threading.Lock()
-_tracked: set[Any] = set()
+_tracked: dict[Any, bool] = {}           # process -> also end its children
 
 
 class JobCancelled(BaseException):
@@ -40,9 +41,10 @@ class JobCancelled(BaseException):
 def request_cancel() -> None:
     """Ask the running job to stop and terminate its external tools now."""
     _cancel_event.set()
-    for proc in _tracked_snapshot():
-        with contextlib.suppress(Exception):
-            proc.terminate()
+    with _tracked_lock:
+        running = list(_tracked.items())
+    for proc, tree in running:
+        _terminate(proc, tree)
 
 
 def reset() -> None:
@@ -60,25 +62,45 @@ def raise_if_cancelled() -> None:
         raise JobCancelled()
 
 
-def track(proc: Any) -> None:
-    """Register a subprocess of the running job: a stop terminates it."""
+def popen_tree(cmd: Sequence[str], **kwargs: Any) -> subprocess.Popen:
+    """``Popen`` for a tool that starts tools of its own (Wav2Lip runs ffmpeg).
+
+    From a GUI worker it gets its own process group, so a stop reaches the
+    children too. From the main thread (CLI) it stays in the terminal's group:
+    Ctrl+C must keep reaching it.
+    """
+    if os.name == "posix" and threading.current_thread() is not threading.main_thread():
+        kwargs.setdefault("start_new_session", True)
+    return subprocess.Popen(cmd, **kwargs)
+
+
+def _terminate(proc: Any, tree: bool) -> None:
+    with contextlib.suppress(Exception):
+        if tree and proc.poll() is None:
+            if os.name == "nt":
+                subprocess.run(["taskkill", "/T", "/F", "/PID", str(proc.pid)],
+                               capture_output=True, timeout=10,
+                               creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            elif os.getpgid(proc.pid) == proc.pid:
+                os.killpg(proc.pid, signal.SIGTERM)
+    with contextlib.suppress(Exception):
+        proc.terminate()
+
+
+def track(proc: Any, *, tree: bool = False) -> None:
+    """Register a subprocess of the running job: a stop terminates it, with
+    ``tree`` together with the processes it started (see :func:`popen_tree`)."""
     with _tracked_lock:
-        _tracked.add(proc)
+        _tracked[proc] = tree
     # A stop requested between the start of the process and this line found
     # nothing to terminate: do it here.
     if _cancel_event.is_set():
-        with contextlib.suppress(Exception):
-            proc.terminate()
+        _terminate(proc, tree)
 
 
 def untrack(proc: Any) -> None:
     with _tracked_lock:
-        _tracked.discard(proc)
-
-
-def _tracked_snapshot() -> list[Any]:
-    with _tracked_lock:
-        return list(_tracked)
+        _tracked.pop(proc, None)
 
 
 def run_tracked(cmd: Sequence[str], *, capture_output: bool = False,

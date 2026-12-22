@@ -835,7 +835,7 @@ def _unregister_subprocess(proc: subprocess.Popen) -> None:
 def _register_job_subprocess(proc: subprocess.Popen) -> None:
     """Registry entry plus the job's own list: the Stop button terminates it."""
     _register_subprocess(proc)
-    _job_cancel.track(proc)
+    _job_cancel.track(proc, tree=True)
 
 
 def _unregister_job_subprocess(proc: subprocess.Popen) -> None:
@@ -1026,7 +1026,7 @@ def apply_lipsync(video_path: str, audio_path: str, tmp_dir: str) -> str:
         timeout=WAV2LIP_TIMEOUT,
         register_subprocess=_register_job_subprocess,
         unregister_subprocess=_unregister_job_subprocess,
-        popen=subprocess.Popen,
+        popen=_job_cancel.popen_tree,
         timer_factory=threading.Timer,
         log=print,
     )

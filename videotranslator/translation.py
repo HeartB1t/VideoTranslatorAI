@@ -435,6 +435,7 @@ def translate_segments(
             text_tgt = None
             rate_limited = False
             for attempt in range(attempts):
+                raise_if_cancelled()
                 if last_request is not None:
                     wait = _GOOGLE_MIN_INTERVAL - (time.monotonic() - last_request)
                     if wait > 0:

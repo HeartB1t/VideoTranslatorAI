@@ -10,6 +10,8 @@ from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any, Protocol
 
+from videotranslator.job_cancel import raise_if_cancelled
+
 COOKIES_FILE_KEY = "yt_dlp_cookies_file"
 
 
@@ -418,6 +420,8 @@ def download_audio_url(
 
     js_runtimes = ensure_js_runtime(log_cb=log_cb)
     opts = build_ytdlp_audio_options(out_dir, js_runtimes=js_runtimes, log_cb=log_cb)
+    # The GUI Stop button; never set outside a GUI job.
+    opts["progress_hooks"] = [lambda _status: raise_if_cancelled()]
 
     def action(ydl: _YoutubeDLLike) -> str:
         info = ydl.extract_info(url, download=True)

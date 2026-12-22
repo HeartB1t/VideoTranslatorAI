@@ -117,6 +117,24 @@ class ResolveOutputPathTests(unittest.TestCase):
 
 
 class ExtractMusicOrchestratorTests(unittest.TestCase):
+    def test_a_stop_keeps_the_audio_of_an_earlier_run(self):
+        from videotranslator import job_cancel
+        self.addCleanup(job_cancel.reset)
+        with tempfile.TemporaryDirectory() as tmp:
+            src, out = Path(tmp) / "talk.mp4", Path(tmp) / "out" / "talk.mp3"
+            src.write_bytes(b"x")
+            out.parent.mkdir()
+            out.write_bytes(b"earlier")
+
+            def stopped(cmd, _step):
+                Path(cmd[-1]).write_bytes(b"half")
+                job_cancel.request_cancel()
+                raise RuntimeError("ffmpeg failed (exit -15)")
+            with self.assertRaises(job_cancel.JobCancelled):
+                extract_music(str(src), str(out.parent), fmt="mp3", ffmpeg_runner=stopped)
+            self.assertEqual(out.read_bytes(), b"earlier")
+            self.assertEqual(os.listdir(out.parent), ["talk.mp3"])
+
     def test_local_full_audio_converts_the_source_directly(self):
         with tempfile.TemporaryDirectory() as tmp:
             src = Path(tmp) / "lecture.mp4"

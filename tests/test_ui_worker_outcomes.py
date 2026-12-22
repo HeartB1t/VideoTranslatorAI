@@ -24,7 +24,7 @@ UNAVAILABLE = "msg_translation_unavailable"
 
 
 class _InlineThread:
-    def __init__(self, target, daemon=None):
+    def __init__(self, target, daemon=None, **_kw):
         self._target = target
 
     def start(self):
@@ -45,6 +45,7 @@ def _fake_app():
         _running=False,
         _btn=mock.Mock(),
         _btn_download=mock.Mock(),
+        _btn_extract_audio=mock.Mock(),
         _progress=mock.Mock(),
         _log=mock.Mock(),
         _log_write=mock.Mock(),
@@ -289,6 +290,30 @@ class StopButtonWorkerTests(_WorkerTestCase):
         logged = "".join(str(c.args) for c in self.app._log_write.call_args_list)
         self.assertNotIn("ffmpeg failed", logged)
 
+    def test_audio_extraction_can_be_stopped(self):
+        from videotranslator import audio_extract
+        app = self.app
+        app.__dict__.update(
+            _ollama_setup_in_flight=False, _player_release_pending=False,
+            _block_if_live_active=lambda: False, _absorb_pasted_paths=lambda: None,
+            _batch_files=["/v/a.mp4", "/v/b.mp4"], _get_urls=lambda: [],
+            _current_audio_format_key=lambda: "wav",
+            _instrumental_var=types.SimpleNamespace(get=lambda: False),
+            _output_dir_var=types.SimpleNamespace(get=lambda: "/out"),
+            _on_extract_done=mock.Mock())
+        calls = []
+
+        def extract(src, *_a, **_kw):
+            calls.append(src)
+            job_cancel.request_cancel()
+            raise job_cancel.JobCancelled()
+        with mock.patch.object(audio_extract, "extract_music", side_effect=extract):
+            legacy.App._extract_audio(app)
+        self.assertEqual(calls, ["/v/a.mp4"])
+        app._job_started.assert_called_once()
+        app._on_job_stopped.assert_called_once()
+        app._on_extract_done.assert_not_called()
+
     def test_url_stop_during_download_removes_the_download_folder(self):
         folders = []
 
@@ -362,7 +387,7 @@ class StopButtonStateTests(unittest.TestCase):
         self.addCleanup(job_cancel.reset)
         self.app = types.SimpleNamespace(
             _running=True, _destroying=False,
-            _btn=mock.Mock(), _btn_download=mock.Mock(), _progress=mock.Mock(),
+            _btn=mock.Mock(), _btn_download=mock.Mock(), _btn_extract_audio=mock.Mock(), _progress=mock.Mock(),
             _btn_stop=mock.Mock(), _btn_stop_url=mock.Mock(),
             _log_line=mock.Mock(),
             _s=lambda key: legacy.UI_STRINGS["en"][key],

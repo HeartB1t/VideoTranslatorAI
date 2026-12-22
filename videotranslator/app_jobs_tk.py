@@ -182,6 +182,7 @@ class JobsMixin:
         self._progress.stop()
         self._btn.configure(state="normal", text=self._s("btn_start"))
         self._btn_download.configure(state="normal", text=self._s("btn_download"))
+        self._btn_extract_audio.configure(state="normal", text=self._s("btn_extract_audio"))
         self._set_stop_enabled(False)
         _g._job_cancel.reset()
         self._log_line("app", self._s("log_job_stopped"), level="warn")
@@ -429,6 +430,7 @@ class JobsMixin:
         self._btn.configure(state="disabled")
         self._btn_download.configure(state="disabled")
         self._btn_extract_audio.configure(state="disabled")
+        self._job_started()
         self._progress.start(12)
         self._log.configure(state="normal")
         self._log.delete("1.0", "end")
@@ -439,8 +441,12 @@ class JobsMixin:
             _g._thread_local.redirect = _g._TkStreamRedirect(self, self._log_write)
             ok = 0
             fail = 0
+            cancelled = False
             try:
                 for src in sources:
+                    if _g._job_cancel.is_cancel_requested():
+                        cancelled = True
+                        break
                     self.after(0, self._log_write,
                                f"\n{'-'*50}\n"
                                f"{self._s('log_extracting').format(src)}\n"
@@ -454,13 +460,22 @@ class JobsMixin:
                         )
                         self.after(0, self._log_write, f"[+] {out_path}\n")
                         ok += 1
+                    except _g._job_cancel.JobCancelled:
+                        cancelled = True
+                        break
                     except Exception as e:
+                        if _g._job_cancel.is_cancel_requested():
+                            cancelled = True         # a tool killed by the stop
+                            break
                         self.after(0, self._log_write,
                                    f"[x] {type(e).__name__}: {e}\n")
                         fail += 1
             finally:
                 _g._thread_local.redirect = None
-            self.after(0, self._on_extract_done, ok, fail)
+            if cancelled:
+                self.after(0, self._on_job_stopped)
+            else:
+                self.after(0, self._on_extract_done, ok, fail)
 
         _g.threading.Thread(target=run, name="extract-audio", daemon=True).start()
 
@@ -469,6 +484,8 @@ class JobsMixin:
             return
         self._running = False
         self._progress.stop()
+        self._set_stop_enabled(False)
+        _g._job_cancel.reset()
         self._btn.configure(state="normal", text=self._s("btn_start"))
         self._btn_download.configure(state="normal", text=self._s("btn_download"))
         self._btn_extract_audio.configure(state="normal",

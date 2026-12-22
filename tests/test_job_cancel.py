@@ -98,14 +98,53 @@ class RunTrackedTests(_CancelTestCase):
         worker = threading.Thread(target=work)
         worker.start()
         deadline = time.monotonic() + 10
-        while not job_cancel._tracked_snapshot() and time.monotonic() < deadline:
+        while not list(job_cancel._tracked) and time.monotonic() < deadline:
             time.sleep(0.02)
         job_cancel.request_cancel()
         worker.join(15)
         self.assertFalse(worker.is_alive())
         self.assertEqual(outcome["result"], "cancelled")
         self.assertLess(outcome["seconds"], 15)
-        self.assertEqual(job_cancel._tracked_snapshot(), [])
+        self.assertEqual(list(job_cancel._tracked), [])
+
+    @unittest.skipUnless(os.name == "posix", "process groups")
+    def test_a_stop_ends_the_children_of_a_tool_too(self):
+        # Wav2Lip runs ffmpeg: left alive, it would keep the shared pipe open.
+        parent = ("import subprocess, sys; print('up', flush=True); "
+                  "subprocess.call([sys.executable, '-c', 'import time; time.sleep(30)'])")
+        times = {}
+
+        def work():
+            proc = job_cancel.popen_tree([sys.executable, "-c", parent],
+                                         stdout=job_cancel.subprocess.PIPE, text=True)
+            job_cancel.track(proc, tree=True)
+            for _line in proc.stdout:            # ends when every writer is gone
+                time.sleep(0.5)                  # let the child start
+                times["stop"] = time.monotonic()
+                job_cancel.request_cancel()
+            times["end"] = time.monotonic()
+            proc.wait()
+            proc.stdout.close()
+            job_cancel.untrack(proc)
+
+        worker = threading.Thread(target=work)
+        worker.start()
+        worker.join(40)
+        self.assertLess(times["end"] - times["stop"], 10)
+
+    def test_from_the_main_thread_ctrl_c_still_reaches_the_tool(self):
+        with mock.patch.object(job_cancel.subprocess, "Popen") as popen:
+            job_cancel.popen_tree(["tool"])
+        self.assertNotIn("start_new_session", popen.call_args.kwargs)
+
+    def test_windows_ends_the_whole_tree(self):
+        proc = mock.Mock(pid=4242)
+        proc.poll.return_value = None
+        with mock.patch.object(job_cancel.os, "name", "nt"), \
+                mock.patch.object(job_cancel.subprocess, "run") as run:
+            job_cancel._terminate(proc, True)
+        self.assertEqual(run.call_args.args[0], ["taskkill", "/T", "/F", "/PID", "4242"])
+        proc.terminate.assert_called_once()
 
     def test_ffmpeg_runner_uses_the_tracked_runner_by_default(self):
         from videotranslator import media

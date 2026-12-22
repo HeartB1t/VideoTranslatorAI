@@ -487,7 +487,11 @@ class SilentVoiceTests(unittest.TestCase):
 
 
 class StopRequestTests(unittest.TestCase):
-    """The GUI Stop button: no half-made output survives a stop."""
+    """The GUI Stop button: no half-made output survives a stop.
+
+    These runs dub subtitles confirmed in the editor: the .srt with the user's
+    corrections is kept.
+    """
 
     def setUp(self):
         from videotranslator import job_cancel
@@ -533,7 +537,7 @@ class StopRequestTests(unittest.TestCase):
             self.job_cancel.request_cancel()
         with self.assertRaises(self.job_cancel.JobCancelled):
             self._run(self._dub_runtime(), mux=mux)
-        self.assertEqual(self._leftovers(), [])
+        self.assertEqual(self._leftovers(), ["out.srt"])
 
     def test_a_stop_during_the_voice_never_reaches_the_mux(self):
         def tts(*_a, **_kw):
@@ -543,7 +547,7 @@ class StopRequestTests(unittest.TestCase):
         with self.assertRaises(self.job_cancel.JobCancelled):
             self._run(self._dub_runtime(generate_tts=tts), mux=mux)
         mux.assert_not_called()
-        self.assertEqual(self._leftovers(), [])
+        self.assertEqual(self._leftovers(), ["out.srt"])
 
     def test_a_stop_during_lip_sync_is_not_a_finished_video(self):
         # Wav2Lip killed by the stop exits with an error; the lip sync
@@ -555,12 +559,26 @@ class StopRequestTests(unittest.TestCase):
                                     apply_lipsync=lipsync)
         with self.assertRaises(self.job_cancel.JobCancelled):
             self._run(runtime, use_lipsync=True)
-        self.assertEqual(self._leftovers(), [])
+        self.assertEqual(self._leftovers(), ["out.srt"])
 
     def test_without_a_stop_the_outputs_stay(self):
         result = self._run(self._dub_runtime())
         self.assertEqual(result["video"], self.output)
         self.assertEqual(self._leftovers(), ["out.mp4", "out.srt", "out_metrics.csv"])
+
+    def test_a_stop_brings_back_the_files_of_an_earlier_run(self):
+        self._run(self._dub_runtime())
+        for name in ("out.mp4", "out_metrics.csv"):
+            Path(self.tmp, name).write_text("earlier")
+
+        def mux(_video, _track, output, **_kw):
+            Path(output).write_bytes(b"half")
+            self.job_cancel.request_cancel()
+        with self.assertRaises(self.job_cancel.JobCancelled):
+            self._run(self._dub_runtime(), mux=mux)
+        self.assertEqual(self._leftovers(), ["out.mp4", "out.srt", "out_metrics.csv"])
+        for name in ("out.mp4", "out_metrics.csv"):
+            self.assertEqual(Path(self.tmp, name).read_text(), "earlier")
 
     def test_an_earlier_output_is_kept_when_the_stop_comes_before_writing(self):
         Path(self.output).write_bytes(b"previous run")
