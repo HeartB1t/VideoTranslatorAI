@@ -14,6 +14,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from videotranslator.job_cancel import discard_on_cancel, raise_if_cancelled
 from videotranslator.output_media import get_duration, mux_video, save_subtitles
 from videotranslator.platforms import APP_OUTPUT_DIR_NAME
 from videotranslator.tts_audio import TtsUnavailableError, has_usable_audio
@@ -183,9 +184,13 @@ def translate_video(
             _ratio_note = f"user override (ratio={lang_ratio:.2f})"
         print(f"[i] XTTS speed={effective_xtts_speed:.2f} ({_ratio_note}){' [aggressive merge]' if merge_aggressive else ''}", flush=True)
 
-    with tempfile.TemporaryDirectory(prefix="vidtrans_") as tmp_dir:
+    # discard_on_cancel: a stop from the GUI removes the outputs this run
+    # wrote (subtitles, metrics, video), so nothing half-made looks finished.
+    with tempfile.TemporaryDirectory(prefix="vidtrans_") as tmp_dir, \
+            discard_on_cancel() as created_outputs:
         audio_raw = os.path.join(tmp_dir, "audio_raw.wav")
         extract_audio(video_in, audio_raw)
+        raise_if_cancelled()
 
         bg_path = None
         vocals_path = audio_raw
@@ -194,6 +199,7 @@ def translate_video(
             try:
                 vocals_path, bg_path = separate_audio(audio_raw, tmp_dir)
             except Exception as e:
+                raise_if_cancelled()
                 print(f"     ! Demucs failed ({e}), proceeding without separation", flush=True)
                 vocals_16k = os.path.join(tmp_dir, "audio_16k.wav")
                 _run_ffmpeg([
@@ -206,6 +212,7 @@ def translate_video(
                 "ffmpeg", "-y", "-i", audio_raw, "-ar", "16000", "-ac", "1", vocals_16k
             ], step="resample audio")
             vocals_path = vocals_16k
+        raise_if_cancelled()
 
         diar_segments: list[dict] = []
         # TASK 2G v2: resolved profile, computed lazily in the branch that
@@ -258,6 +265,7 @@ def translate_video(
             raw_segs, detected_lang = transcribe(
                 vocals_path, model, lang_source, hotwords=hotwords,
             )
+            raise_if_cancelled()
             effective_src = detected_lang if lang_source == "auto" else lang_source
             # Re-split on strong punctuation: gives XTTS complete sentences instead
             # of Whisper's mid-sentence cuts. Reduces hallucinations.
@@ -271,8 +279,13 @@ def translate_video(
                     diar_segments = diarize_audio(vocals_path, hf_token.strip())
                     raw_segs = assign_speakers(raw_segs, diar_segments)
                 except Exception as e:
+                    raise_if_cancelled()
                     print(f"     ! Diarization failed ({e.__class__.__name__}: {e}), continuing without speaker info.", flush=True)
                     diar_segments = []
+                raise_if_cancelled()
+            elif use_diarization:
+                print("     ! Diarization skipped: no Hugging Face token. Enter it in the "
+                      "Diarization section (GUI) or pass --hf-token (CLI).", flush=True)
             # Merge overly short segments to reduce XTTS hallucinations and
             # produce more natural phrases for translation. On pairs where the
             # target is much longer than the source (ratio >= 1.20, e.g. EN→IT)
@@ -432,12 +445,14 @@ def translate_video(
                 difficulty_profile=_resolved_profile,
                 ollama_use_cove=ollama_use_cove,
             )
+            raise_if_cancelled()
 
         srt_path = None
         if not no_subs or subs_only:
             # In --subs-only mode the subtitle file is the requested artifact,
             # so it takes precedence over a contradictory no_subs flag.
             srt_path = save_subtitles(segments, output_base)
+            created_outputs.append(srt_path)
 
         if subs_only:
             print("\n[+] --subs-only mode complete.")
@@ -478,6 +493,7 @@ def translate_video(
                     engine=voicebox_engine,
                 )
             except Exception as e:
+                raise_if_cancelled()
                 print(f"     ! Voicebox failed ({e}), falling back to Edge-TTS.", flush=True)
                 tts_files = None
         if tts_engine == "xtts":
@@ -488,8 +504,10 @@ def translate_video(
                     speed=effective_xtts_speed,
                 )
             except Exception as e:
+                raise_if_cancelled()
                 print(f"     ! XTTS failed ({e}), falling back to Edge-TTS.", flush=True)
                 tts_files = None
+        raise_if_cancelled()
         # XTTS swallows per-segment errors: a list of paths is not yet a voice.
         if tts_files is not None and _voiced_share(segments, tts_files) < 0.5:
             print(f"     ! {tts_engine} left most sentences without audio, "
@@ -497,6 +515,7 @@ def translate_video(
             tts_files = None
         if tts_files is None:
             tts_files = generate_tts(segments, voice, tmp_dir, rate=tts_rate)
+            raise_if_cancelled()
             if _voiced_share(segments, tts_files) == 0:
                 kept = f" The subtitles were kept: {srt_path}." if srt_path else ""
                 raise TtsUnavailableError(
@@ -505,16 +524,20 @@ def translate_video(
                     "another voice engine."
                 )
         duration  = get_duration(video_in)
+        created_outputs.append(output_base + "_metrics.csv")
         track     = build_dubbed_track(
             segments, tts_files, bg_path, duration, tmp_dir,
             metrics_csv_path=output_base + "_metrics.csv",
             overlap_fade_enabled=overlap_fade_enabled,
             difficulty_profile=_resolved_profile,
         )
+        raise_if_cancelled()
+        created_outputs.append(output)
         mux_video(
             video_in, track, output,
             original_audio_input=video_in if keep_original_audio else None,
         )
+        raise_if_cancelled()
 
         if use_lipsync:
             # TASK 2H: pre-check faces with cv2 Haar Cascade. Wav2Lip would
@@ -561,7 +584,9 @@ def translate_video(
                         original_audio_input=video_in if keep_original_audio else None,
                     )
                 except Exception as e:
+                    raise_if_cancelled()
                     print(f"     ! Lip sync failed ({e.__class__.__name__}: {e}), keeping video without lip sync.", flush=True)
+        raise_if_cancelled()
 
     print(f"\n[✓] Done: {output}")
     result = {"video": output, "segments": segments}

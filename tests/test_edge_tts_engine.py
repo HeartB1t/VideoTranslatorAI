@@ -174,6 +174,118 @@ class EdgeTtsAllTests(unittest.TestCase):
     def test_failures_after_a_success_never_give_up(self):
         self.assertEqual(self._attempts(lambda text: text == "frase 0"), 100)
 
+    def test_total_failure_does_not_announce_silent_segments(self):
+        # Field report: "N/N TTS segments failed and will be silent" and
+        # "TTS done" came right before the job stopped with no video at all.
+        logs = []
+        runner = functools.partial(
+            tts_segment, retries=1, communicate_factory=OfflineCommunicate,
+            log=lambda *args, **kwargs: None,
+        )
+
+        async def all_runner(segments, voice, tmp_dir, rate):
+            return await tts_all(segments, voice, tmp_dir, rate, segment_runner=runner,
+                                 log=lambda *a, **k: logs.append(str(a[0])))
+
+        with tempfile.TemporaryDirectory() as tmp_str:
+            generate_tts([{"text_tgt": t} for t in ("uno", "due")], "voice", tmp_str,
+                         all_runner=all_runner,
+                         log=lambda *a, **k: logs.append(str(a[0])))
+        text = "\n".join(logs)
+        self.assertNotIn("will be silent", text)
+        self.assertNotIn("TTS done", text)
+        self.assertIn("no voice was generated for any of the 2 sentences", text)
+
+    def test_partial_failure_still_warns_and_completes(self):
+        logs = []
+        runner = functools.partial(
+            tts_segment, retries=1, communicate_factory=OfflineCommunicate,
+            log=lambda *args, **kwargs: None,
+        )
+
+        async def all_runner(segments, voice, tmp_dir, rate):
+            return await tts_all(segments, voice, tmp_dir, rate, segment_runner=runner,
+                                 log=lambda *a, **k: logs.append(str(a[0])))
+
+        with tempfile.TemporaryDirectory() as tmp_str:
+            generate_tts([{"text_tgt": t} for t in ("uno", "ok")], "voice", tmp_str,
+                         all_runner=all_runner,
+                         log=lambda *a, **k: logs.append(str(a[0])))
+        text = "\n".join(logs)
+        self.assertIn("1/2 TTS segments failed and will be silent", text)
+        self.assertIn("TTS done", text)
+
+    def test_a_stop_skips_the_remaining_sentences(self):
+        from videotranslator import job_cancel
+        job_cancel.reset()
+        self.addCleanup(job_cancel.reset)
+        tried = []
+
+        async def runner(text, voice, path, rate="+0%"):
+            tried.append(text)
+            job_cancel.request_cancel()
+            Path(path).write_bytes(b"mp3")
+
+        async def all_runner(segments, voice, tmp_dir, rate):
+            return await tts_all(segments, voice, tmp_dir, rate, max_concurrent=1,
+                                 segment_runner=runner, log=lambda *a, **k: None)
+
+        with tempfile.TemporaryDirectory() as tmp_str, \
+                self.assertRaises(job_cancel.JobCancelled):
+            generate_tts([{"text_tgt": f"frase {i}"} for i in range(10)], "voice", tmp_str,
+                         all_runner=all_runner, log=lambda *a, **k: None)
+        self.assertEqual(tried, ["frase 0"])
+
+    def test_a_stop_skips_sentences_already_waiting_for_a_connection(self):
+        # Field report: a Stop during the voice took 8 s on 36 sentences,
+        # because every sentence passed the stop check before queueing on the
+        # semaphore. A real Edge-TTS request yields to the event loop.
+        from videotranslator import job_cancel
+        job_cancel.reset()
+        self.addCleanup(job_cancel.reset)
+        tried = []
+
+        async def runner(text, voice, path, rate="+0%"):
+            tried.append(text)
+            await asyncio.sleep(0.01)
+            job_cancel.request_cancel()
+            Path(path).write_bytes(b"mp3")
+
+        async def all_runner(segments, voice, tmp_dir, rate):
+            return await tts_all(segments, voice, tmp_dir, rate, max_concurrent=1,
+                                 segment_runner=runner, log=lambda *a, **k: None)
+
+        with tempfile.TemporaryDirectory() as tmp_str, \
+                self.assertRaises(job_cancel.JobCancelled):
+            generate_tts([{"text_tgt": f"frase {i}"} for i in range(10)], "voice", tmp_str,
+                         all_runner=all_runner, log=lambda *a, **k: None)
+        self.assertEqual(tried, ["frase 0"])
+
+    def test_a_stop_interrupts_requests_in_flight(self):
+        # A slow or retrying request must not hold the job after a Stop.
+        import threading
+        import time
+        from videotranslator import job_cancel
+        job_cancel.reset()
+        self.addCleanup(job_cancel.reset)
+
+        async def runner(text, voice, path, rate="+0%"):
+            await asyncio.sleep(30)
+
+        async def all_runner(segments, voice, tmp_dir, rate):
+            return await tts_all(segments, voice, tmp_dir, rate,
+                                 segment_runner=runner, log=lambda *a, **k: None)
+
+        timer = threading.Timer(0.2, job_cancel.request_cancel)
+        timer.start()
+        self.addCleanup(timer.cancel)
+        started = time.monotonic()
+        with tempfile.TemporaryDirectory() as tmp_str, \
+                self.assertRaises(job_cancel.JobCancelled):
+            generate_tts([{"text_tgt": f"frase {i}"} for i in range(8)], "voice", tmp_str,
+                         all_runner=all_runner, log=lambda *a, **k: None)
+        self.assertLess(time.monotonic() - started, 2.0)
+
     def test_generate_tts_uses_runner_and_logs(self):
         logs = []
 

@@ -18,6 +18,7 @@ def _fake_app():
         _btn=mock.Mock(),
         _btn_download=mock.Mock(),
         _log_write=mock.Mock(),
+        _set_stop_enabled=mock.Mock(),
         _s=lambda key: legacy.UI_STRINGS["en"][key],
     )
 
@@ -57,6 +58,16 @@ class OnDoneDialogTests(unittest.TestCase):
         with mock.patch.object(legacy, "messagebox") as box:
             legacy.App._on_done(app, *args)
         return box
+
+    def test_finished_job_disables_stop_and_forgets_a_late_request(self):
+        from videotranslator import job_cancel
+        self.addCleanup(job_cancel.reset)
+        job_cancel.request_cancel()
+        app = _fake_app()
+        with mock.patch.object(legacy, "messagebox"):
+            legacy.App._on_done(app, True)
+        app._set_stop_enabled.assert_called_once_with(False)
+        self.assertFalse(job_cancel.is_cancel_requested())
 
     def test_success_without_fallback_shows_info(self):
         box = self._on_done(True)

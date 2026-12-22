@@ -24,14 +24,52 @@ class JobsMixin:
     def _url_focus_in(self, _=None):
         if self._url_placeholder_active:
             self._url_text.delete("1.0", "end")
-            self._url_text.configure(fg=_g.FG)
+            # Typed/pasted URLs stay one per line; only the placeholder wraps.
+            self._url_text.configure(fg=_g.FG, wrap="none")
             self._url_placeholder_active = False
 
     def _url_focus_out(self, _=None):
         if not self._url_text.get("1.0", "end").strip():
             self._url_text.insert("1.0", self._s("url_placeholder"))
-            self._url_text.configure(fg=_g.FG2)
+            self._url_text.configure(fg=_g.FG2, wrap="word")
             self._url_placeholder_active = True
+
+    def _on_url_paste(self, _event=None):
+        """After Tk inserts the pasted text, move its file/folder paths to the
+        input list (the paste itself is left to the Text class binding)."""
+        self.after_idle(self._absorb_pasted_paths)
+
+    def _absorb_pasted_paths(self) -> None:
+        """Move the path lines of the URL field to the input list.
+
+        Files are added, a folder adds its videos, a path that does not exist
+        is reported in the log one line at a time; URLs and any other text
+        stay in the field for "Download and Translate".
+        """
+        if self._url_placeholder_active or self._destroying:
+            return
+        parsed = _g._parse_pasted_inputs(self._url_text.get("1.0", "end"))
+        if not parsed.has_paths:
+            return
+        added = 0
+        for path in parsed.files:
+            if path not in self._batch_files:
+                self._log_event("log_choice", name=self._s("label_video").rstrip(": "),
+                                value=path)
+                self._batch_files.append(path)
+                self._batch_listbox.insert("end", _g.Path(path).name)
+                added += 1
+        for path in parsed.missing:
+            self._log_line("app", self._s("log_paste_missing").format(path=path), level="warn")
+        for path in parsed.empty_dirs:
+            self._log_line("app", self._s("log_paste_no_videos").format(path=path),
+                           level="warn")
+        if added:
+            self._log_line("app", self._s("log_paste_added").format(n=added))
+            self._sync_player_playlist()
+        self._url_text.delete("1.0", "end")
+        if parsed.remaining:
+            self._url_text.insert("1.0", "\n".join(parsed.remaining))
 
     def _get_urls(self) -> list[str]:
         if self._url_placeholder_active:
@@ -46,6 +84,7 @@ class JobsMixin:
             return
         if self._block_if_live_active():
             return
+        self._absorb_pasted_paths()      # typed paths too, not only pasted ones
         urls = self._get_urls()
         if not urls:
             _g.messagebox.showerror(self._s("msg_error_t"), self._s("msg_no_url"))
@@ -83,8 +122,47 @@ class JobsMixin:
             self._log_write("[i] Ollama non pronto: la pipeline usera' il fallback Google.\n")
         self._release_player_then(lambda: self._dispatch_download(urls))
 
+    # ── Stop button for file jobs ────────────────────────────────────────────
+
+    def _job_started(self) -> None:
+        """A download/translation job begins: forget any old stop request and
+        enable the Stop buttons."""
+        _g._job_cancel.reset()
+        self._set_stop_enabled(True)
+
+    def _set_stop_enabled(self, enabled: bool) -> None:
+        for btn in (getattr(self, "_btn_stop", None), getattr(self, "_btn_stop_url", None)):
+            if btn is not None:
+                with _g.contextlib.suppress(_g.tk.TclError):
+                    btn.configure(state="normal" if enabled else "disabled")
+
+    def _stop_job(self) -> None:
+        """Stop button: ask the worker to stop and kill the job's tools now.
+
+        The worker reports back through ``_on_job_stopped`` once its temporary
+        folders and partial outputs are gone.
+        """
+        if not self._running or _g._job_cancel.is_cancel_requested():
+            return
+        self._set_stop_enabled(False)
+        self._log_line("app", self._s("log_job_stopping"), level="warn")
+        _g._job_cancel.request_cancel()
+
+    def _on_job_stopped(self) -> None:
+        """Main thread, after a worker gave up on a stop request."""
+        if self._destroying:
+            return
+        self._running = False
+        self._progress.stop()
+        self._btn.configure(state="normal", text=self._s("btn_start"))
+        self._btn_download.configure(state="normal", text=self._s("btn_download"))
+        self._set_stop_enabled(False)
+        _g._job_cancel.reset()
+        self._log_line("app", self._s("log_job_stopped"), level="warn")
+
     def _dispatch_download(self, urls: list[str]) -> None:
         self._running = True
+        self._job_started()
         self._btn.configure(state="disabled")
         self._btn_download.configure(state="disabled", text=self._s("msg_downloading"))
         self._progress.start(12)
@@ -111,8 +189,12 @@ class JobsMixin:
             from videotranslator.jobs import JobOutput
             outputs = []
             handed_off_to_editor = False
+            cancelled = False
             try:
                 for url in urls:
+                    if _g._job_cancel.is_cancel_requested():
+                        cancelled = True
+                        break
                     self.after(0, self._log_write,
                                f"\n{'─'*50}\n{self._s('log_downloading').format(url)}\n{'─'*50}\n")
                     stable = None
@@ -132,6 +214,7 @@ class JobsMixin:
                         # of cleaning up `stable`. Skip _on_done here - it will
                         # be called by the editor flow when done/aborted.
                         if use_editor_for_single_url:
+                            _g._job_cancel.raise_if_cancelled()
                             self.after(0, self._log_write,
                                        "[i] Opening subtitle editor - "
                                        "pipeline paused, waiting for user...\n")
@@ -151,7 +234,13 @@ class JobsMixin:
                         output = JobOutput.from_result(result)
                         if output.video_path:
                             outputs.append(output)
+                    except _g._job_cancel.JobCancelled:
+                        cancelled = True
+                        break
                     except Exception as e:
+                        if _g._job_cancel.is_cancel_requested():
+                            cancelled = True         # a tool killed by the stop
+                            break
                         self.after(0, self._log_write,
                                    f"[x] {type(e).__name__}: {e}\n{_g.traceback.format_exc()}\n")
                         all_ok = False
@@ -167,8 +256,11 @@ class JobsMixin:
             if not handed_off_to_editor:
                 if outputs:
                     self.after(0, self._on_job_outputs, outputs)
-                self.after(0, self._on_done, all_ok,
-                           _g._shared_error_key(error_keys), fallback_count)
+                if cancelled:
+                    self.after(0, self._on_job_stopped)
+                else:
+                    self.after(0, self._on_done, all_ok,
+                               _g._shared_error_key(error_keys), fallback_count)
 
         _g.threading.Thread(target=run, daemon=True).start()
 
@@ -192,7 +284,8 @@ class JobsMixin:
         start = self._input_start_dir()
         paths = _g.filedialog.askopenfilenames(
             title=self._s("label_video"), initialdir=start,
-            filetypes=[("Video", "*.mp4 *.mkv *.webm *.avi *.mov"), ("All", "*.*")]
+            filetypes=[("Video", " ".join("*" + ext for ext in _g._VIDEO_EXTENSIONS)),
+                       ("All", "*.*")]
         )
         for p in paths:
             self._log_event("log_choice", name=self._s("label_video").rstrip(": "), value=p)
@@ -284,6 +377,7 @@ class JobsMixin:
             return
         from videotranslator import audio_extract
 
+        self._absorb_pasted_paths()
         sources = list(self._batch_files) + self._get_urls()
         if not sources:
             _g.messagebox.showerror(self._s("msg_error_t"),
@@ -436,6 +530,35 @@ class JobsMixin:
 
         poll()
 
+    def _persist_hf_token(self, _event=None) -> None:
+        """Save the HF token when its field loses the focus or on Enter.
+
+        Same storage as at job start (``save_hf_token``: keyring, plaintext
+        opt-in, or this session only). The confirmation never shows the token.
+        """
+        token = self._hf_token_var.get().strip()
+        if not token or token == getattr(self, "_hf_token_saved", None):
+            return
+        mode = _g.save_hf_token(token)
+        self._hf_token_saved = token
+        if mode == "session":
+            text, level = self._s("msg_secret_session_only"), "warn"
+        else:
+            text, level = self._s("msg_hf_token_saved"), "info"
+        self._log_line("app", text, level=level)
+        label = getattr(self, "_lbl_hf_saved", None)
+        if label is not None:
+            with _g.contextlib.suppress(_g.tk.TclError):
+                label.configure(text=text)
+                if getattr(self, "_hf_saved_after", None) is not None:
+                    self.after_cancel(self._hf_saved_after)
+                self._hf_saved_after = self.after(4000, self._clear_hf_saved_label)
+
+    def _clear_hf_saved_label(self) -> None:
+        self._hf_saved_after = None
+        with _g.contextlib.suppress(_g.tk.TclError, AttributeError):
+            self._lbl_hf_saved.configure(text="")
+
     def _snapshot_params(self, video_in: str = "") -> "TranslationJobConfig":
         """Reads all Tk vars on the main thread and returns an immutable TranslationJobConfig."""
         from videotranslator.jobs import TranslationJobConfig
@@ -523,6 +646,12 @@ class JobsMixin:
         """
         self._log_write("Phase 1: Transcription + translation (no dubbing)...\n")
         self._running = True
+        if cleanup_path is None:
+            self._job_started()
+        else:
+            # Handed over by a URL download of the same job: keep a stop
+            # request made in between instead of resetting it.
+            self._set_stop_enabled(True)
         self._btn.configure(state="disabled", text=self._s("btn_transcribing"))
         self._btn_download.configure(state="disabled")
         self._progress.start(12)
@@ -538,10 +667,19 @@ class JobsMixin:
                 # voice selection (used for real in phase 2 _run_with_segments).
                 cfg = _g.dataclasses.replace(p, video_in=video_path, subs_only=True)
                 result = _g.translate_video(**cfg.to_translate_video_kwargs())
+                # A stop pressed as phase 1 ended: no editor for a stopped job.
+                _g._job_cancel.raise_if_cancelled()
                 self.after(0, self._open_editor, video_path,
                            result["segments"], cleanup_path,
                            _g._count_fallback_segments(result))
+            except _g._job_cancel.JobCancelled:
+                self._cleanup_editor_tempfile(cleanup_path)
+                self.after(0, self._on_job_stopped)
             except Exception as e:
+                if _g._job_cancel.is_cancel_requested():
+                    self._cleanup_editor_tempfile(cleanup_path)
+                    self.after(0, self._on_job_stopped)
+                    return
                 self.after(0, self._log_write, f"[x] Error: {e}\n{_g.traceback.format_exc()}\n")
                 # Clean up the downloaded temp file even on phase-1 error
                 self._cleanup_editor_tempfile(cleanup_path)
@@ -567,6 +705,8 @@ class JobsMixin:
                      fallback_count: int = 0):
         self._progress.stop()
         self._running = False
+        self._set_stop_enabled(False)
+        _g._job_cancel.reset()
         self._btn.configure(state="normal", text=self._s("btn_start"))
         self._btn_download.configure(state="normal", text=self._s("btn_download"))
         self._log_write(f"[i] {len(segments)} segments ready. Opening editor...\n")
@@ -656,6 +796,7 @@ class JobsMixin:
         downloaded file is no longer needed after the final mux.
         """
         self._running = True
+        self._job_started()
         self._btn.configure(state="disabled", text=self._s("btn_dubbing"))
         self._btn_download.configure(state="disabled")
         self._progress.start(12)
@@ -676,7 +817,12 @@ class JobsMixin:
                 if output.video_path:
                     self.after(0, self._on_job_outputs, [output])
                 self.after(0, self._on_done, True)
+            except _g._job_cancel.JobCancelled:
+                self.after(0, self._on_job_stopped)
             except Exception as e:
+                if _g._job_cancel.is_cancel_requested():
+                    self.after(0, self._on_job_stopped)
+                    return
                 self.after(0, self._log_write, f"[x] {e}\n{_g.traceback.format_exc()}\n")
                 self.after(0, self._on_done, False, _g._error_key_for(e))
             finally:
@@ -688,6 +834,7 @@ class JobsMixin:
     def _run_batch(self, files: list[str]):
         """Batch translation - calls translate_video() directly in a worker thread."""
         self._running = True
+        self._job_started()
         self._btn.configure(state="disabled", text=self._s("btn_processing"))
         self._progress.start(12)
         self._log.configure(state="normal")
@@ -703,8 +850,12 @@ class JobsMixin:
             fallback_count = 0
             from videotranslator.jobs import JobOutput
             outputs = []
+            cancelled = False
             try:
                 for i, f in enumerate(files):
+                    if _g._job_cancel.is_cancel_requested():
+                        cancelled = True
+                        break
                     self.after(0, self._log_write,
                                f"\n{'-'*50}\n[{i+1}/{total}] {_g.Path(f).name}\n{'-'*50}\n")
                     try:
@@ -718,16 +869,26 @@ class JobsMixin:
                         output = JobOutput.from_result(result, source_path=f)
                         if output.video_path:
                             outputs.append(output)
+                    except _g._job_cancel.JobCancelled:
+                        cancelled = True
+                        break
                     except Exception as e:
+                        if _g._job_cancel.is_cancel_requested():
+                            cancelled = True         # a tool killed by the stop
+                            break
                         self.after(0, self._log_write,
                                    f"[x] {e}\n{_g.traceback.format_exc()}\n")
                         all_ok = False
                         error_keys.append(_g._error_key_for(e))
             finally:
                 _g._thread_local.redirect = None
+            # Files finished before the stop are complete results: keep them.
             if outputs:
                 self.after(0, self._on_job_outputs, outputs)
-            self.after(0, self._on_done, all_ok,
-                       _g._shared_error_key(error_keys), fallback_count)
+            if cancelled:
+                self.after(0, self._on_job_stopped)
+            else:
+                self.after(0, self._on_done, all_ok,
+                           _g._shared_error_key(error_keys), fallback_count)
 
         _g.threading.Thread(target=run_all, daemon=True).start()

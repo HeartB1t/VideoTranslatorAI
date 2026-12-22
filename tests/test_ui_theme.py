@@ -653,5 +653,29 @@ class GuiSourceStaticTests(unittest.TestCase):
         self.assertNotRegex("x = _g.ttk.Scrollbar(f)", self.SCROLLBAR_RE)
 
 
+
+class DangerColourTests(unittest.TestCase):
+    """The Stop buttons: a red key with readable text on every theme."""
+
+    def test_danger_is_red_and_readable_on_every_theme(self):
+        for theme, accent in itertools.product(CONCRETE_THEMES, ACCENT_CHOICES):
+            with self.subTest(theme=theme, accent=accent):
+                p = resolve_palette(theme, accent)
+                for face in (p.DANGER, p.DANGER_HOVER):
+                    r, g, b = ui_theme._hex_to_rgb(face)
+                    self.assertGreater(r, g + 80, face)
+                    self.assertGreater(r, b + 80, face)
+                    self.assertGreaterEqual(contrast_ratio(p.DANGER_FG, face), 4.5, face)
+                self.assertNotEqual(p.DANGER, p.DANGER_HOVER)
+                # The red key stands out from the card it sits on.
+                self.assertGreaterEqual(contrast_ratio(p.DANGER, p.SURFACE), 1.5)
+
+    def test_danger_hover_follows_the_accent_direction(self):
+        dark, light = resolve_palette("graphite"), resolve_palette("light")
+        lum = ui_theme.relative_luminance
+        self.assertGreater(lum(dark.DANGER_HOVER), lum(dark.DANGER))
+        self.assertLess(lum(light.DANGER_HOVER), lum(light.DANGER))
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -1,0 +1,149 @@
+"""Collaudo follow-ups on the real Tk widgets: Stop buttons, HF token field,
+close log line, subtitle editor hint and keyboard edit."""
+
+import unittest
+from unittest import mock
+
+from test_ui_theme_tk import HAS_DISPLAY, built_app
+
+from videotranslator import job_cancel
+
+
+@unittest.skipUnless(HAS_DISPLAY, "needs a display (Tk)")
+class JobControlsTkTests(unittest.TestCase):
+    def setUp(self):
+        job_cancel.reset()
+        self.addCleanup(job_cancel.reset)
+
+    @staticmethod
+    def _show(app):
+        """Map the window: pointer events only reach a mapped key."""
+        import time
+        app.deiconify()
+        deadline = time.monotonic() + 5
+        while not app.winfo_viewable() and time.monotonic() < deadline:
+            app.update()
+            time.sleep(0.01)
+
+    def _log_text(self, app):
+        return app._log.get("1.0", "end")
+
+    def test_stop_buttons_are_idle_and_translated(self):
+        with built_app({"ui_theme": "graphite", "ui_lang": "en"}) as (gui, app, _):
+            for btn in (app._btn_stop, app._btn_stop_url):
+                self.assertEqual(str(btn.cget("state")), "disabled")
+                self.assertEqual(btn.cget("text"), "Stop")
+            app._ui_lang.set("it")
+            app._apply_lang()
+            self.assertEqual(app._btn_stop.cget("text"), "Ferma")
+            self.assertEqual(app._btn_stop_url.cget("text"), "Ferma")
+
+    def test_stop_buttons_are_red_when_active_on_every_theme(self):
+        with built_app({"ui_theme": "graphite", "ui_lang": "en"}) as (gui, app, _):
+            self._show(app)
+            for theme in ("graphite", "slate", "light", "neon", "dex", "handheld",
+                          "crt", "crt_amber"):
+                with self.subTest(theme=theme):
+                    app._ui_theme_var.set(theme)
+                    app._apply_ui_settings()
+                    p = app._theme.palette
+                    app._running = True
+                    app._job_started()
+                    for btn in (app._btn_stop, app._btn_stop_url):
+                        self.assertEqual(btn.cget("bg"), p.DANGER)
+                        self.assertEqual(btn.cget("fg"), p.DANGER_FG)
+                        self.assertEqual(btn.cget("activebackground"), p.DANGER_HOVER)
+                        btn.event_generate("<Enter>")
+                        self.assertEqual(btn.cget("bg"), p.DANGER_HOVER)
+                        btn.event_generate("<Leave>")
+                        self.assertEqual(btn.cget("bg"), p.DANGER)
+                    app._on_job_stopped()
+                    for btn in (app._btn_stop, app._btn_stop_url):
+                        self.assertEqual(btn.cget("bg"), p.BTN)
+                        self.assertEqual(btn.cget("disabledforeground"), p.FG2)
+
+    def test_start_button_gets_its_accent_back_after_a_stop(self):
+        # Field report: after a stop "Start" looked grey. The pointer had left
+        # it while it was disabled, and the leave handler painted it grey.
+        with built_app({"ui_theme": "graphite", "ui_lang": "en"}) as (gui, app, _):
+            app._running = True
+            app._job_started()
+            self._show(app)
+            app._btn.configure(state="disabled", text=app._s("btn_processing"))
+            app._btn.event_generate("<Enter>")
+            app._btn.event_generate("<Leave>")
+            app._stop_job()
+            app._on_job_stopped()
+            self.assertEqual(str(app._btn.cget("state")), "normal")
+            self.assertEqual(app._btn.cget("bg"), app._theme.palette.ACC)
+            self.assertEqual(app._btn_download.cget("bg"), app._theme.palette.ACC)
+
+    def test_url_buttons_leave_the_field_its_width(self):
+        # The Stop key sits under "Download and Translate", not beside it.
+        with built_app({"ui_theme": "graphite", "ui_lang": "it"}) as (gui, app, _):
+            self.assertIs(app._btn_stop_url.outer.master, app._btn_download.outer.master)
+            self.assertEqual(app._btn_stop_url.outer.pack_info()["side"], "top")
+            self.assertEqual(str(app._url_text.cget("wrap")), "word")   # placeholder wraps
+            app._url_focus_in()
+            self.assertEqual(str(app._url_text.cget("wrap")), "none")   # URLs stay one per line
+            app._url_focus_out()
+            self.assertEqual(str(app._url_text.cget("wrap")), "word")
+
+    def test_stop_buttons_follow_the_job(self):
+        with built_app({"ui_theme": "graphite", "ui_lang": "en"}) as (gui, app, _):
+            app._running = True
+            app._job_started()
+            self.assertEqual(str(app._btn_stop.cget("state")), "normal")
+            app._stop_job()
+            self.assertTrue(job_cancel.is_cancel_requested())
+            self.assertEqual(str(app._btn_stop.cget("state")), "disabled")
+            app._on_job_stopped()
+            self.assertFalse(app._running)
+            self.assertFalse(job_cancel.is_cancel_requested())
+            self.assertIn("Job stopped by the user", self._log_text(app))
+
+    def test_hf_token_is_saved_on_enter_and_never_shown(self):
+        token = "hf_test_token_value_123456"
+        with built_app({"ui_theme": "graphite", "ui_lang": "en"}) as (gui, app, _), \
+                mock.patch.object(gui, "save_hf_token", return_value="keyring") as save:
+            app._hf_token_saved = ""
+            app._hf_token_var.set(token)
+            for sequence in ("<FocusOut>", "<Return>", "<KP_Enter>"):
+                self.assertIn("_persist_hf_token", app._hf_token_entry.bind(sequence))
+            # A withdrawn test window gets no focus events: run what they run.
+            app._persist_hf_token()
+            save.assert_called_once_with(token)
+            self.assertEqual(app._lbl_hf_saved.cget("text"), "Hugging Face token saved.")
+            self.assertNotIn(token, self._log_text(app))
+
+    def test_closing_is_logged(self):
+        with built_app({"ui_theme": "graphite", "ui_lang": "en"}) as (gui, app, _):
+            app._log_app_closing()
+            self.assertIn("Application closed.", self._log_text(app))
+            app._running = True
+            app._log_app_closing()
+            self.assertIn("Application closed while a job was running", self._log_text(app))
+            self.assertTrue(job_cancel.is_cancel_requested())
+            app._running = False
+
+    def test_subtitle_editor_hint_and_enter_edit(self):
+        segments = [{"start": 0.0, "end": 1.0, "text_src": "hello", "text_tgt": "ciao"}]
+        with built_app({"ui_theme": "graphite", "ui_lang": "en"}) as (gui, app, _):
+            editor = gui.SubtitleEditor(app, segments, lambda _segs: None, ui_s=app._s)
+            try:
+                self.assertEqual(editor._lbl_edit_hint.cget("text"),
+                                 gui.UI_STRINGS["en"]["editor_hint_edit"])
+                before = set(editor.winfo_children())
+                editor._tree.selection_set("0")
+                self.assertEqual(editor._on_edit_selected(), "break")
+                popups = [w for w in set(editor.winfo_children()) - before
+                          if w.winfo_class() == "Toplevel"]
+                self.assertEqual(len(popups), 1)
+                entries = [w for w in popups[0].winfo_children() if w.winfo_class() == "Entry"]
+                self.assertEqual(entries[0].get(), "ciao")
+            finally:
+                editor.destroy()
+
+
+if __name__ == "__main__":
+    unittest.main()

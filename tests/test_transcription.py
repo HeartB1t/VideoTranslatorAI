@@ -72,6 +72,22 @@ class TranscriptionHelperTests(unittest.TestCase):
             ],
         )
 
+    def test_a_stop_interrupts_the_lazy_whisper_decoding(self):
+        from videotranslator import job_cancel
+        self.addCleanup(job_cancel.reset)
+        decoded = []
+
+        def lazy_segments():
+            for i in range(5):
+                decoded.append(i)
+                if i == 1:
+                    job_cancel.request_cancel()
+                yield types.SimpleNamespace(start=float(i), end=i + 1.0, text=f"s{i}")
+
+        with self.assertRaises(job_cancel.JobCancelled):
+            normalize_whisper_segments(lazy_segments())
+        self.assertEqual(decoded, [0, 1])
+
     def test_is_cuda_runtime_error(self):
         self.assertTrue(is_cuda_runtime_error(RuntimeError("libcublas failed")))
         self.assertTrue(is_cuda_runtime_error(RuntimeError("CUDA out of memory")))

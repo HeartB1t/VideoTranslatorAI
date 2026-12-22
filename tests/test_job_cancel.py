@@ -1,0 +1,220 @@
+"""Stop button for file jobs: the process-wide cancel request.
+
+No network, no GPU: the subprocess tests run the current Python interpreter.
+"""
+
+import os
+import sys
+import tempfile
+import threading
+import time
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from videotranslator import job_cancel
+from videotranslator.input_source import download_url
+
+
+class _CancelTestCase(unittest.TestCase):
+    def setUp(self):
+        job_cancel.reset()
+        self.addCleanup(job_cancel.reset)
+
+
+class CancelRequestTests(_CancelTestCase):
+    def test_nothing_happens_without_a_request(self):
+        self.assertFalse(job_cancel.is_cancel_requested())
+        job_cancel.raise_if_cancelled()
+
+    def test_a_request_raises_at_the_next_check(self):
+        job_cancel.request_cancel()
+        self.assertTrue(job_cancel.is_cancel_requested())
+        with self.assertRaises(job_cancel.JobCancelled):
+            job_cancel.raise_if_cancelled()
+
+    def test_reset_clears_the_request(self):
+        job_cancel.request_cancel()
+        job_cancel.reset()
+        job_cancel.raise_if_cancelled()
+
+    def test_fallback_handlers_do_not_swallow_the_stop(self):
+        # The pipeline degrades on "except Exception" (Demucs, XTTS, lip sync):
+        # a stop must go through them, not turn into a fallback.
+        job_cancel.request_cancel()
+        with self.assertRaises(job_cancel.JobCancelled):
+            try:
+                job_cancel.raise_if_cancelled()
+            except Exception:  # noqa: BLE001
+                self.fail("JobCancelled was caught as an ordinary error")
+
+    def test_a_request_terminates_the_tracked_processes(self):
+        proc = mock.Mock()
+        job_cancel.track(proc)
+        try:
+            job_cancel.request_cancel()
+        finally:
+            job_cancel.untrack(proc)
+        proc.terminate.assert_called_once()
+
+    def test_untracked_processes_are_left_alone(self):
+        proc = mock.Mock()
+        job_cancel.track(proc)
+        job_cancel.untrack(proc)
+        job_cancel.request_cancel()
+        proc.terminate.assert_not_called()
+
+
+class RunTrackedTests(_CancelTestCase):
+    def test_behaves_like_subprocess_run(self):
+        result = job_cancel.run_tracked(
+            [sys.executable, "-c", "import sys; print('out'); print('err', file=sys.stderr); sys.exit(3)"],
+            capture_output=True, text=True)
+        self.assertEqual(result.returncode, 3)
+        self.assertEqual(result.stdout.strip(), "out")
+        self.assertEqual(result.stderr.strip(), "err")
+
+    def test_no_process_starts_after_a_stop(self):
+        job_cancel.request_cancel()
+        with mock.patch.object(job_cancel.subprocess, "Popen") as popen, \
+                self.assertRaises(job_cancel.JobCancelled):
+            job_cancel.run_tracked(["ffmpeg", "-version"])
+        popen.assert_not_called()
+
+    def test_a_stop_kills_the_running_process(self):
+        outcome = {}
+
+        def work():
+            started = time.monotonic()
+            try:
+                job_cancel.run_tracked(
+                    [sys.executable, "-c", "import time; time.sleep(60)"],
+                    capture_output=True, text=True)
+                outcome["result"] = "finished"
+            except job_cancel.JobCancelled:
+                outcome["result"] = "cancelled"
+            outcome["seconds"] = time.monotonic() - started
+
+        worker = threading.Thread(target=work)
+        worker.start()
+        deadline = time.monotonic() + 10
+        while not job_cancel._tracked_snapshot() and time.monotonic() < deadline:
+            time.sleep(0.02)
+        job_cancel.request_cancel()
+        worker.join(15)
+        self.assertFalse(worker.is_alive())
+        self.assertEqual(outcome["result"], "cancelled")
+        self.assertLess(outcome["seconds"], 15)
+        self.assertEqual(job_cancel._tracked_snapshot(), [])
+
+    def test_ffmpeg_runner_uses_the_tracked_runner_by_default(self):
+        from videotranslator import media
+        job_cancel.request_cancel()
+        with self.assertRaises(job_cancel.JobCancelled):
+            media.run_ffmpeg(["ffmpeg", "-version"], step="probe")
+
+
+class DiscardOnCancelTests(_CancelTestCase):
+    def _files(self, tmp):
+        paths = [os.path.join(tmp, name) for name in ("out.mp4", "out.srt")]
+        for path in paths:
+            Path(path).write_bytes(b"partial")
+        return paths
+
+    def test_a_stop_removes_the_partial_outputs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            paths = self._files(tmp)
+            with self.assertRaises(job_cancel.JobCancelled):
+                with job_cancel.discard_on_cancel() as created:
+                    created.extend(paths)
+                    job_cancel.request_cancel()
+                    job_cancel.raise_if_cancelled()
+            self.assertEqual([p for p in paths if os.path.exists(p)], [])
+
+    def test_an_error_caused_by_a_killed_process_becomes_a_stop(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            paths = self._files(tmp)
+            with self.assertRaises(job_cancel.JobCancelled):
+                with job_cancel.discard_on_cancel() as created:
+                    created.extend(paths)
+                    job_cancel.request_cancel()
+                    raise RuntimeError("Wav2Lip failed (exit -15)")
+            self.assertEqual([p for p in paths if os.path.exists(p)], [])
+
+    def test_an_ordinary_error_keeps_files_and_type(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            paths = self._files(tmp)
+            with self.assertRaises(RuntimeError):
+                with job_cancel.discard_on_cancel() as created:
+                    created.extend(paths)
+                    raise RuntimeError("disk full")
+            self.assertEqual([p for p in paths if os.path.exists(p)], paths)
+
+    def test_success_keeps_the_outputs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            paths = self._files(tmp)
+            with job_cancel.discard_on_cancel() as created:
+                created.extend(paths)
+            self.assertEqual([p for p in paths if os.path.exists(p)], paths)
+
+
+class DownloadCancelTests(_CancelTestCase):
+    def test_a_stop_interrupts_the_download_without_retrying(self):
+        attempts = []
+
+        class FakeYoutubeDL:
+            def __init__(self, opts):
+                self.hooks = opts.get("progress_hooks", [])
+                attempts.append(opts)
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_exc):
+                return None
+
+            def extract_info(self, url, download):
+                for hook in self.hooks:
+                    hook({"status": "downloading"})
+                job_cancel.request_cancel()          # the user presses Stop
+                for hook in self.hooks:
+                    hook({"status": "downloading"})
+                raise AssertionError("the download went on after the stop")
+
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch("videotranslator.js_runtime.ensure_js_runtime", return_value=None), \
+                mock.patch("videotranslator.js_runtime.resolve_js_runtimes", return_value=None), \
+                self.assertRaises(job_cancel.JobCancelled):
+            download_url("https://youtu.be/example", tmp, ytdlp_cls=FakeYoutubeDL,
+                         cancel_check=job_cancel.raise_if_cancelled)
+        self.assertEqual(len(attempts), 1)
+
+    def test_no_hook_without_a_cancel_check(self):
+        seen = {}
+
+        class FakeYoutubeDL:
+            def __init__(self, opts):
+                seen.update(opts)
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_exc):
+                return None
+
+            def extract_info(self, url, download):
+                Path(tmp, "clip.mp4").write_bytes(b"x")
+                return {}
+
+            def prepare_filename(self, info):
+                return str(Path(tmp, "clip.mp4"))
+
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch("videotranslator.js_runtime.ensure_js_runtime", return_value=None), \
+                mock.patch("videotranslator.js_runtime.resolve_js_runtimes", return_value=None):
+            download_url("https://youtu.be/example", tmp, ytdlp_cls=FakeYoutubeDL)
+        self.assertNotIn("progress_hooks", seen)
+
+
+if __name__ == "__main__":
+    unittest.main()

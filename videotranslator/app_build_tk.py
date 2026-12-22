@@ -176,19 +176,33 @@ class BuildMixin:
             url_row, height=2, width=20,
             bg=_g.FIELD, fg=_g.FG, **_g._field_colors(), relief="flat",
             highlightthickness=1, highlightbackground=_g.BORDER, highlightcolor=_g.ACC,
-            font="VT.Mono", wrap="none")
+            font="VT.Mono", wrap="word")
+        # The placeholder wraps (two lines, read in full); typed URLs do not
+        # (wrap "none", set on focus in by _url_focus_in).
         self._url_text.insert("1.0", self._s("url_placeholder"))
         self._url_text.configure(fg=_g.FG2)
         self._url_text.bind("<FocusIn>",  self._url_focus_in)
         self._url_text.bind("<FocusOut>", self._url_focus_out)
+        # Pasted full paths of files/folders go to the input list.
+        self._url_text.bind("<<Paste>>", self._on_url_paste, add="+")
+        self._url_text.bind("<<PasteSelection>>", self._on_url_paste, add="+")
+        # The buttons stack in one column, Stop under "Download and Translate":
+        # side by side they took the width the URL field needs.
+        url_buttons = _g.tk.Frame(url_row, bg=_g.CARD)
         _wd, self._btn_download = self._flat_btn(
-            url_row, primary=True, text=self._s("btn_download"),
+            url_buttons, primary=True, text=self._s("btn_download"),
             command=self._start_download)
-        # Packed before the text field so the fixed-size button keeps its width
-        _wd.pack(side="right", padx=(6, 0))
+        # Stop for a running download (or any file job): red while active.
+        _wsu, self._btn_stop_url = self._flat_btn(
+            url_buttons, danger=True, text=self._s("btn_stop_job"),
+            command=self._stop_job, state="disabled")
+        _wd.pack(side="top", fill="x")
+        _wsu.pack(side="top", fill="x", pady=(4, 0))
+        # Packed before the text field so the fixed-size buttons keep their width
+        url_buttons.pack(side="right", padx=(6, 0), anchor="n")
         self._url_text.pack(side="left", fill="both", expand=True)
-        # Keyboard traversal follows stacking order: keep the field before the button
-        self._url_text.lift(_wd)
+        # Keyboard traversal follows stacking order: keep the field before the buttons
+        self._url_text.lift(url_buttons)
 
         # ── Audio/music extraction ──────────────────────────────────────────
         from videotranslator import audio_extract
@@ -539,6 +553,12 @@ class BuildMixin:
             highlightthickness=1, highlightbackground=_g.BORDER, highlightcolor=_g.ACC,
             font="VT.Mono", show="*")
         self._hf_token_entry.pack(side="left", padx=(4, 0))
+        # Saved as soon as it is entered, not only when a job starts.
+        for sequence in ("<FocusOut>", "<Return>", "<KP_Enter>"):
+            self._hf_token_entry.bind(sequence, self._persist_hf_token, add="+")
+        self._lbl_hf_saved = _g.tk.Label(
+            _hf_line, text="", bg=_g.SURFACE, fg=_g.FG2, font="VT.Small")
+        self._lbl_hf_saved.pack(side="left", padx=(6, 0))
         self._lbl_hf_hint = _g.tk.Label(
             self._hf_row, text=self._s("hint_hf_token"),
             bg=_g.SURFACE, fg=_g.FG2, font="VT.Italic",
@@ -740,10 +760,18 @@ class BuildMixin:
         self._lbl_summary.pack(anchor="w", pady=(0, 10))
 
         # Start button - full-width, accent-filled primary
+        start_row = _g.tk.Frame(inner, bg=_g.CARD)
+        start_row.pack(fill="x")
         _ws, self._btn = self._flat_btn(
-            inner, primary=True, text=self._s("btn_start"),
+            start_row, primary=True, text=self._s("btn_start"),
             command=self._start, font="VT.Large", padx=24, pady=8)
-        _ws.pack(fill="x")
+        # Stop for the running file job: enabled only while one runs.
+        _wst, self._btn_stop = self._flat_btn(
+            start_row, danger=True, text=self._s("btn_stop_job"), command=self._stop_job,
+            font="VT.Large", padx=16, pady=8, state="disabled")
+        _wst.pack(side="right", padx=(6, 0))
+        _ws.pack(side="left", fill="x", expand=True)
+        _ws.lift(_wst)
 
         # Status row below button
         status_row = _g.tk.Frame(inner, bg=_g.CARD)

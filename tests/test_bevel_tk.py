@@ -85,6 +85,16 @@ class BevelButtonTests(unittest.TestCase):
         raised = bevel_colors(self.palette.BTN)
         self.assertEqual(self._edges(button), (raised.top_left, raised.bottom_right))
 
+    def test_face_fn_picks_the_face_when_the_state_changes(self):
+        faces = {True: self.palette.ACC, False: self.palette.BTN}
+        button = self._button(face_fn=lambda enabled: faces[enabled])
+        button.configure(state="disabled")
+        self.assertEqual(button.cget("bg"), self.palette.BTN)
+        button["state"] = "normal"
+        self.assertEqual(button.cget("bg"), self.palette.ACC)
+        raised = bevel_colors(self.palette.ACC)
+        self.assertEqual(self._edges(button), (raised.top_left, raised.bottom_right))
+
     def test_selected_key_stays_sunk(self):
         button = self._button()
         button.configure(bg=self.palette.ACC_SOFT)

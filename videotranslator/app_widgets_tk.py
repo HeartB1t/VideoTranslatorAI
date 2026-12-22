@@ -18,12 +18,13 @@ class WidgetsMixin:
         _g.tk.Label(f, text=text, bg=_g.BG, fg=_g.FG2, font="VT.Small").pack(side="left", padx=(3, 0))
         return f
 
-    def _flat_btn(self, parent, primary=False, **kwargs):
+    def _flat_btn(self, parent, primary=False, danger=False, **kwargs):
         """Button drawn as a raised key. Returns (wrap_frame, button).
 
         ``wrap_frame`` carries the key's edge (``bevel_tk``) and is what the
         caller places. ``primary`` renders the accent-filled call-to-action
-        variant. Hover colours are read from the module globals at event
+        variant; ``danger`` a red key (Stop) that turns grey while disabled.
+        Hover colours are read from the module globals at event
         time, so they follow live theme changes; the edge repaints itself
         from the face, and turns into the focus ring (accent, or the text
         colour on the accent-filled key) while the button has the keyboard
@@ -34,30 +35,47 @@ class WidgetsMixin:
         kwargs.pop("activeforeground", None)
         # Compatibility shim: drop the legacy "glow" keyword of old call sites
         kwargs.pop("glow", None)
-        fg = kwargs.pop("fg", _g.ACC_FG if primary else _g.FG)
+
+        def face(enabled, p=primary, d=danger):
+            """Face colour for the state, read from the current theme."""
+            if d:
+                return _g.DANGER if enabled else _g.BTN
+            # A primary key keeps its accent while disabled (as it starts).
+            return _g.ACC if p else _g.BTN
+
+        if danger:
+            fg = kwargs.pop("fg", _g.DANGER_FG)
+            colors = dict(activebackground=_g.DANGER_HOVER, activeforeground=_g.DANGER_FG,
+                          disabledforeground=_g.FG2)
+        else:
+            fg = kwargs.pop("fg", _g.ACC_FG if primary else _g.FG)
+            colors = dict(activebackground=_g.ACC_HOVER if primary else _g.BORDER,
+                          activeforeground=_g.ACC_FG if primary else _g.FG,
+                          disabledforeground=_g.ACC_FG if primary else _g.FG2)
         cursor = kwargs.pop("cursor", "hand2")
         btn = _g._bevel_tk.BevelButton(
             parent, palette_fn=lambda: self._theme.palette,
             scale_fn=lambda: self._theme.scale, primary=primary,
-            bg=_g.ACC if primary else _g.BTN,
+            face_fn=face if danger else None,
+            bg=face(kwargs.get("state", "normal") != "disabled"),
             fg=fg,
-            activebackground=_g.ACC_HOVER if primary else _g.BORDER,
-            activeforeground=_g.ACC_FG if primary else _g.FG,
-            disabledforeground=_g.ACC_FG if primary else _g.FG2,
             cursor=cursor,
-            font=kwargs.pop("font", "VT.Bold" if primary else "VT.Base"),
+            font=kwargs.pop("font", "VT.Bold" if primary or danger else "VT.Base"),
             padx=kwargs.pop("padx", 10), pady=kwargs.pop("pady", 4),
+            **colors,
             **kwargs,
         )
 
-        def _enter(_e, b=btn, p=primary):
+        def _enter(_e, b=btn, p=primary, d=danger):
             if str(b.cget("state")) != "disabled":
-                hover = _g.ACC_HOVER if p else self._hover_bg()
+                hover = (_g.DANGER_HOVER if d else _g.ACC_HOVER if p
+                         else self._hover_bg())
                 b.configure(bg=hover, activebackground=hover)
 
-        def _leave(_e, b=btn, p=primary):
-            enabled = str(b.cget("state")) != "disabled"
-            b.configure(bg=_g.ACC if p and enabled else _g.BTN)
+        def _leave(_e, b=btn):
+            # The face of the state the key is in now: a key left while
+            # disabled must not stay grey once enabled again (Start after Stop).
+            b.configure(bg=face(str(b.cget("state")) != "disabled"))
 
         # Return activates it like the space bar already does.
         def _return(_e, b=btn):

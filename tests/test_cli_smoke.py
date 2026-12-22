@@ -287,6 +287,31 @@ class CliSmokeTests(unittest.TestCase):
         self.assertIn(f"Translation failed for {gone}: Exception: ERROR: Video unavailable", out)
         self.assertEqual([f for f in folders if Path(f).exists()], [])
 
+    def test_translate_batch_ends_with_a_summary_of_the_failed_inputs(self):
+        gone = "https://youtu.be/gone"
+        with tempfile.TemporaryDirectory() as tmp:
+            video = Path(tmp) / "local.mp4"
+            video.write_bytes(b"")
+            missing = str(Path(tmp) / "missing clip.mp4")
+            _calls, _folders, code, out = self._run_translate(
+                ["--batch", gone, missing, str(video)],
+                download_errors={gone: Exception("ERROR: Video unavailable")})
+        self.assertEqual(code, 1)
+        self.assertEqual(out.strip().splitlines()[-1],
+                         f"[!] 2 of 3 inputs failed: {gone}, missing clip.mp4")
+
+    def test_a_batch_without_failures_prints_no_summary(self):
+        _calls, _folders, code, out = self._run_translate(
+            ["--batch", "https://youtu.be/a", "https://youtu.be/b"])
+        self.assertEqual(code, 0)
+        self.assertNotIn("inputs failed", out)
+
+    def test_a_single_failed_input_needs_no_summary(self):
+        _calls, _folders, code, out = self._run_translate(
+            ["https://youtu.be/abc"], translate_error=RuntimeError("no speech"))
+        self.assertEqual(code, 1)
+        self.assertNotIn("inputs failed", out)
+
     def test_a_download_that_cannot_be_deleted_is_not_a_failed_translation(self):
         # On Windows an antivirus can still hold the file.
         tempfile.gettempdir()       # its first call deletes a probe file

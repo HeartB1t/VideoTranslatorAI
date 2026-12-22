@@ -361,11 +361,14 @@ def download_url(
     ytdlp_cls: Callable[[dict[str, Any]], _YoutubeDLLike] | None = None,
     log_cb: Callable[[str], None] | None = None,
     sleep: Callable[[float], None] = time.sleep,
+    cancel_check: Callable[[], None] | None = None,
 ) -> str:
     """Download one URL with yt-dlp and return the final media path.
 
     ``ytdlp_cls`` and ``sleep`` are injectable so tests can exercise the
     contract without importing yt-dlp, touching the network or waiting.
+    ``cancel_check`` runs on every yt-dlp progress update: raising there
+    (the GUI Stop button) interrupts the download.
     """
     if ytdlp_cls is None:
         import yt_dlp
@@ -377,6 +380,9 @@ def download_url(
     # Lazy: make sure yt-dlp has a JS runtime (auto-install deno if none).
     js_runtimes = ensure_js_runtime(log_cb=log_cb)
     opts = build_ytdlp_options(out_dir, js_runtimes=js_runtimes, log_cb=log_cb)
+    if cancel_check is not None:
+        cancel_check()
+        opts["progress_hooks"] = [lambda _status: cancel_check()]
 
     def action(ydl: _YoutubeDLLike) -> str:
         info = ydl.extract_info(url, download=True)

@@ -395,6 +395,8 @@ class SettingsMixin:
             self._btn_extract_audio.configure(text=self._s("btn_extract_audio"))
         if not self._running:
             self._btn.configure(text=self._s("btn_start"))
+        for btn in (self._btn_stop, self._btn_stop_url):
+            btn.configure(text=self._s("btn_stop_job"))
         self._lbl_section_subtitles.configure(text=self._s("section_subtitles"))
         self._chk_subs_only.configure(text=self._s("opt_subs_only"))
         self._chk_no_subs.configure(text=self._s("opt_no_subs"))

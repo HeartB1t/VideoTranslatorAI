@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
-import subprocess
 import os
 import inspect
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
+
+from videotranslator.job_cancel import run_tracked
 
 
 SubprocessRun = Callable[..., Any]
@@ -26,9 +27,13 @@ def run_ffmpeg(
     cmd: list[str],
     step: str = "ffmpeg",
     *,
-    run: SubprocessRun = subprocess.run,
+    run: SubprocessRun = run_tracked,
 ):
-    """Run ffmpeg and raise a concise RuntimeError on failure."""
+    """Run ffmpeg and raise a concise RuntimeError on failure.
+
+    The default runner is ``subprocess.run`` that the GUI Stop button can
+    interrupt (``job_cancel.run_tracked``).
+    """
     proc = run(
         cmd,
         capture_output=True,
