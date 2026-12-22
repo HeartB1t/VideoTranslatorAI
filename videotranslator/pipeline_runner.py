@@ -16,8 +16,17 @@ from typing import Any
 
 from videotranslator.output_media import get_duration, mux_video, save_subtitles
 from videotranslator.platforms import APP_OUTPUT_DIR_NAME
+from videotranslator.tts_audio import TtsUnavailableError, has_usable_audio
 
 DEFAULT_LANG = "it"
+
+
+def _voice_is_missing(segments: list[dict], tts_files: list[str]) -> bool:
+    """True when there are words to speak but no segment has usable audio."""
+    has_words = any(
+        ch.isalnum() for seg in segments for ch in (seg.get("text_tgt") or "")
+    )
+    return has_words and not any(has_usable_audio(path) for path in tts_files)
 
 
 @dataclass(frozen=True)
@@ -482,8 +491,19 @@ def translate_video(
             except Exception as e:
                 print(f"     ! XTTS failed ({e}), falling back to Edge-TTS.", flush=True)
                 tts_files = None
+        # XTTS swallows per-segment errors: a list of paths is not yet a voice.
+        if tts_files is not None and _voice_is_missing(segments, tts_files):
+            print(f"     ! {tts_engine} produced no audio, falling back to Edge-TTS.", flush=True)
+            tts_files = None
         if tts_files is None:
             tts_files = generate_tts(segments, voice, tmp_dir, rate=tts_rate)
+            if _voice_is_missing(segments, tts_files):
+                kept = f" The subtitles were kept: {srt_path}." if srt_path else ""
+                raise TtsUnavailableError(
+                    "The voice could not be generated: no segment has any audio, so no "
+                    f"video was created.{kept} Check the internet connection or choose "
+                    "another voice engine."
+                )
         duration  = get_duration(video_in)
         track     = build_dubbed_track(
             segments, tts_files, bg_path, duration, tmp_dir,

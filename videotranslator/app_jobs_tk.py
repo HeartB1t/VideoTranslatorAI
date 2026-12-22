@@ -678,7 +678,7 @@ class JobsMixin:
                 self.after(0, self._on_done, True)
             except Exception as e:
                 self.after(0, self._log_write, f"[x] {e}\n{_g.traceback.format_exc()}\n")
-                self.after(0, self._on_done, False)
+                self.after(0, self._on_done, False, _g._error_key_for(e))
             finally:
                 _g._thread_local.redirect = None
                 self._cleanup_editor_tempfile(cleanup_path)

@@ -600,6 +600,7 @@ from videotranslator.translation import (  # noqa: E402
     _marian_normalize_lang,
     translate_segments as _translate_segments_impl,
 )
+from videotranslator.tts_audio import TtsUnavailableError as _TtsUnavailableError  # noqa: E402
 
 
 def _count_fallback_segments(result) -> int:
@@ -617,6 +618,8 @@ def _error_key_for(exc: BaseException) -> str | None:
     """UI_STRINGS key of a specific error dialog for ``exc``, if any."""
     if isinstance(exc, TranslationUnavailableError):
         return "msg_translation_unavailable"
+    if isinstance(exc, _TtsUnavailableError):
+        return "msg_tts_unavailable"
     return None
 
 

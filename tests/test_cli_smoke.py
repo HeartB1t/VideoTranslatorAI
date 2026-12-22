@@ -285,6 +285,26 @@ class CliSmokeTests(unittest.TestCase):
         self.assertEqual(ctx.exception.code, 1)
         self.assertIn("[!] Google blocked", out.getvalue())
 
+    def test_voice_unavailable_exits_with_clear_message(self):
+        import video_translator_gui as legacy
+        from videotranslator.cli import _cli
+        from videotranslator.tts_audio import TtsUnavailableError
+
+        for batch in (False, True):
+            with self.subTest(batch=batch), \
+                    tempfile.NamedTemporaryFile(suffix=".mp4") as video, \
+                    mock.patch.object(legacy, "check_dependencies", return_value=([], [])), \
+                    mock.patch.object(legacy, "load_config", return_value={}), \
+                    mock.patch.object(legacy, "load_hf_token", return_value=""), \
+                    mock.patch.object(legacy, "translate_video",
+                                      side_effect=TtsUnavailableError("no voice")), \
+                    contextlib.redirect_stdout(io.StringIO()) as out:
+                inputs = ["--batch", video.name, video.name] if batch else [video.name]
+                with self.assertRaises(SystemExit) as ctx:
+                    _cli([*inputs, "--lang-target", "it"])
+                self.assertEqual(ctx.exception.code, 1)
+                self.assertIn("[!] no voice", out.getvalue())
+
 
 if __name__ == "__main__":
     unittest.main()

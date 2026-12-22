@@ -1,10 +1,18 @@
+import asyncio
+import contextlib
+import dataclasses
+import functools
+import io
 import os
 import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
 
+from videotranslator import pipeline_runner
+from videotranslator.edge_tts_engine import tts_all, tts_segment
 from videotranslator.pipeline_runner import PipelineRuntime, translate_video
+from videotranslator.tts_audio import TtsUnavailableError
 
 
 def _unused(*_args, **_kwargs):
@@ -48,6 +56,13 @@ def _subs_only_runtime(tmp_dir):
         has_enough_faces=_unused,
         apply_lipsync=_unused,
     )
+
+
+def _write_audio(folder, names):
+    paths = [os.path.join(folder, name) for name in names]
+    for path in paths:
+        Path(path).write_bytes(b"audio")
+    return paths
 
 
 class PipelineRunnerTests(unittest.TestCase):
@@ -293,8 +308,6 @@ class VoiceboxBranchTests(unittest.TestCase):
     """tts_engine="voicebox": Voicebox files, or Edge-TTS when it returns None."""
 
     def _run(self, voicebox_result):
-        import dataclasses
-        from videotranslator import pipeline_runner
         calls = {}
         with tempfile.TemporaryDirectory() as tmp_dir:
             video_path = os.path.join(tmp_dir, "input.mp4")
@@ -302,14 +315,16 @@ class VoiceboxBranchTests(unittest.TestCase):
 
             def voicebox(segments, vocals, lang, tmp, **kw):
                 calls["voicebox"] = (lang, kw["base_url"], kw["engine"])
-                return voicebox_result
+                if voicebox_result is None:
+                    return None
+                return _write_audio(tmp, voicebox_result)
 
             def edge(segments, voice, tmp, rate="+0%"):
                 calls["edge"] = voice
-                return ["edge.wav"]
+                return _write_audio(tmp, ["edge.wav"])
 
             def build_track(segments, files, *a, **kw):
-                calls["files"] = files
+                calls["files"] = [os.path.basename(f) for f in files]
                 return "track.wav"
 
             runtime = dataclasses.replace(
@@ -336,3 +351,100 @@ class VoiceboxBranchTests(unittest.TestCase):
         calls = self._run(None)
         self.assertEqual(calls["files"], ["edge.wav"])
         self.assertEqual(calls["edge"], "it-IT-TestNeural")
+
+
+class _EdgeCommunicate:
+    """Like edge_tts.Communicate.save: the output is opened before connecting."""
+
+    def __init__(self, text, voice, rate="+0%"):
+        self.text = text
+
+    async def save(self, out_path):
+        with open(out_path, "wb") as audio:
+            if self.text != "ok":
+                raise ConnectionError("cannot connect")
+            audio.write(b"mp3")
+
+
+class SilentVoiceTests(unittest.TestCase):
+    """A dub without any audio is an error, not a silent video."""
+
+    def _run(self, texts, tts_engine="edge", clone_files=()):
+        """``clone_files``: content of each XTTS/Voicebox file, None for no file."""
+        self.calls = {}
+        tmp_obj = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp_obj.cleanup)
+        tmp_dir = tmp_obj.name
+        self.srt = os.path.join(tmp_dir, "out.srt")
+        video_path = os.path.join(tmp_dir, "input.mp4")
+        Path(video_path).write_bytes(b"fake")
+
+        def clone(segments, vocals, lang, tmp, **_kw):
+            paths = [os.path.join(tmp, f"seg_{i:04d}.wav") for i in range(len(segments))]
+            for path, content in zip(paths, clone_files):
+                if content is not None:
+                    Path(path).write_bytes(content)
+            return paths
+
+        def edge(segments, voice, tmp, rate="+0%"):
+            runner = functools.partial(
+                tts_segment, retries=1, communicate_factory=_EdgeCommunicate)
+            return asyncio.run(tts_all(segments, voice, tmp, rate, segment_runner=runner))
+
+        def build_track(segments, files, *_a, **_kw):
+            self.calls["files"] = [os.path.basename(f) for f in files]
+            return "track.wav"
+
+        runtime = dataclasses.replace(
+            _subs_only_runtime(tmp_dir), generate_tts_voicebox=clone,
+            generate_tts_xtts=clone, generate_tts=edge, build_dubbed_track=build_track)
+        self.out = io.StringIO()
+        with mock.patch.object(pipeline_runner, "get_duration", return_value=5.0), \
+                mock.patch.object(pipeline_runner, "mux_video") as mux, \
+                contextlib.redirect_stdout(self.out):
+            self.mux = mux
+            return translate_video(
+                video_path, output=os.path.join(tmp_dir, "out.mp4"), lang_target="it",
+                no_demucs=True, tts_engine=tts_engine,
+                segments_override=[
+                    {"start": float(i), "end": i + 1.0, "text_src": "x", "text_tgt": text}
+                    for i, text in enumerate(texts)],
+                difficulty_profile_enabled=False, runtime=runtime)
+
+    def test_total_edge_failure_stops_before_muxing_and_keeps_subtitles(self):
+        with self.assertRaises(TtsUnavailableError) as raised:
+            self._run(["uno", "due"])
+        self.assertNotIn("files", self.calls)
+        self.mux.assert_not_called()
+        self.assertTrue(os.path.exists(self.srt))
+        self.assertIn(self.srt, str(raised.exception))
+        self.assertNotIn("\n", str(raised.exception))
+
+    def test_partial_failure_is_only_a_warning(self):
+        self._run(["uno", "ok"])
+        self.mux.assert_called_once()
+        self.assertIn("1/2 TTS segments failed", self.out.getvalue())
+
+    def test_nothing_to_say_is_not_an_error(self):
+        for texts in ([], ["", "  "], ["..."]):
+            for engine in ("edge", "xtts", "voicebox"):
+                with self.subTest(texts=texts, engine=engine):
+                    self._run(texts, tts_engine=engine)
+                    self.mux.assert_called_once()
+
+    def test_cloning_engine_without_audio_degrades_to_edge(self):
+        for engine in ("xtts", "voicebox"):
+            for clone_files in ((None, None), (b"", b"")):
+                with self.subTest(engine=engine, clone_files=clone_files):
+                    self._run(["ok", "ok"], engine, clone_files)
+                    self.assertEqual(self.calls["files"], ["seg_0000.mp3", "seg_0001.mp3"])
+
+    def test_cloning_engine_and_edge_both_silent_is_an_error(self):
+        for engine in ("xtts", "voicebox"):
+            with self.subTest(engine=engine), self.assertRaises(TtsUnavailableError):
+                self._run(["uno", "due"], engine, (None, None))
+            self.mux.assert_not_called()
+
+    def test_cloning_engine_with_some_audio_is_kept(self):
+        self._run(["uno", "due"], "xtts", (None, b"wav"))
+        self.assertEqual(self.calls["files"], ["seg_0000.wav", "seg_0001.wav"])

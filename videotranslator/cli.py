@@ -260,6 +260,7 @@ def _cli(argv: Sequence[str] | None = None) -> None:
     from videotranslator.media import media_path_arg
     from videotranslator.pipeline import run_translation_job
     from videotranslator.translation import TranslationUnavailableError
+    from videotranslator.tts_audio import TtsUnavailableError
 
     parser = _build_parser(legacy)
     args = parser.parse_args(list(argv) if argv is not None else None)
@@ -396,7 +397,7 @@ def _cli(argv: Sequence[str] | None = None) -> None:
         )
         try:
             run_translation_job(job, runner=legacy.translate_video)
-        except TranslationUnavailableError as exc:
+        except (TranslationUnavailableError, TtsUnavailableError) as exc:
             print(f"[!] {exc}", flush=True)
             sys.exit(1)
 

@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import os
 from collections.abc import Awaitable, Callable
 from typing import Any
 
+from videotranslator.tts_audio import has_usable_audio
 from videotranslator.tts_text_sanitizer import sanitize_for_tts
 
 
@@ -62,7 +64,6 @@ async def tts_all(
     *,
     max_concurrent: int = 4,
     segment_runner: Callable[..., Awaitable[None]] = tts_segment,
-    exists: Callable[[str], bool] = os.path.exists,
     log: LogCallback = print,
 ) -> list[str]:
     """Generate all Edge-TTS segments with bounded HTTP concurrency."""
@@ -80,8 +81,11 @@ async def tts_all(
             return
         async with sem:
             await segment_runner(text, voice, files[i], rate=rate)
-        if not exists(files[i]):
+        if not has_usable_audio(files[i]):
             done_counter["failed"] += 1
+            # edge_tts opens the output before connecting: a failure leaves it empty.
+            with contextlib.suppress(OSError):
+                os.remove(files[i])
         done_counter["n"] += 1
         if done_counter["n"] % 10 == 0 or done_counter["n"] == total:
             log(f"     {done_counter['n']}/{total}...", end="\r", flush=True)

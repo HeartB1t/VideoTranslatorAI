@@ -15,6 +15,7 @@ from videotranslator.jobs import JobOutput, TranslationJobConfig
 from videotranslator.player_settings import PlayerSettings
 from videotranslator.quality_flags import FLAG_TRANSLATION_FALLBACK
 from videotranslator.translation import TranslationUnavailableError
+from videotranslator.tts_audio import TtsUnavailableError
 
 UNAVAILABLE = "msg_translation_unavailable"
 
@@ -100,6 +101,12 @@ class BatchWorkerTests(_WorkerTestCase):
         self.assertEqual(
             self.run_batch(TranslationUnavailableError("rate limited")),
             (False, UNAVAILABLE, 0),
+        )
+
+    def test_voice_unavailable_uses_dedicated_message(self):
+        self.assertEqual(
+            self.run_batch(TtsUnavailableError("no voice")),
+            (False, "msg_tts_unavailable", 0),
         )
 
     def test_same_error_on_every_failed_file_keeps_dedicated_message(self):
@@ -221,6 +228,20 @@ class EditorPhaseOneTests(_WorkerTestCase):
     def test_other_error_uses_generic_message(self):
         self.run_phase1(RuntimeError("disk full"))
         self.app._on_done.assert_called_once_with(False, None)
+
+
+class EditorPhaseTwoTests(_WorkerTestCase):
+    """The voice is generated here when the subtitles are edited first."""
+
+    def test_specific_errors_reach_the_dialog(self):
+        for error, key in ((TtsUnavailableError("no voice"), "msg_tts_unavailable"),
+                           (RuntimeError("disk full"), None)):
+            with self.subTest(key=key), \
+                    mock.patch.object(legacy, "translate_video", side_effect=error):
+                self.app._on_done.reset_mock()
+                legacy.App._run_with_segments(self.app, "/videos/clip.mp4", [], "/downloads/yt.mp4")
+                self.app._on_done.assert_called_once_with(False, key)
+                self.app._cleanup_editor_tempfile.assert_called_with("/downloads/yt.mp4")
 
 
 def _player_settings(*, autoload, keep_original=True):

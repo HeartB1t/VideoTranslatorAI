@@ -1,4 +1,5 @@
 import asyncio
+import functools
 import os
 import tempfile
 import unittest
@@ -23,6 +24,19 @@ class FakeCommunicate:
         if self.__class__.attempts <= self.__class__.fail_until:
             raise RuntimeError("temporary")
         Path(out_path).write_text(self.text, encoding="utf-8")
+
+
+class OfflineCommunicate:
+    """Like edge_tts.Communicate.save: the output is opened before connecting."""
+
+    def __init__(self, text, voice, rate="+0%"):
+        self.text = text
+
+    async def save(self, out_path):
+        with open(out_path, "wb") as audio:
+            if self.text != "ok":
+                raise ConnectionError("cannot connect")
+            audio.write(b"mp3")
 
 
 class EdgeTtsSegmentTests(unittest.TestCase):
@@ -117,6 +131,27 @@ class EdgeTtsAllTests(unittest.TestCase):
             )
 
         self.assertEqual(seen, ["americano, l'ho scritto, davvero."])
+
+    def test_failed_segments_are_counted_and_leave_no_empty_file(self):
+        logs = []
+        runner = functools.partial(
+            tts_segment, retries=1, communicate_factory=OfflineCommunicate,
+            log=lambda *args, **kwargs: None,
+        )
+        with tempfile.TemporaryDirectory() as tmp_str:
+            files = asyncio.run(
+                tts_all(
+                    [{"text_tgt": t} for t in ("uno", "ok", "", "due")],
+                    "voice",
+                    tmp_str,
+                    "+0%",
+                    segment_runner=runner,
+                    log=lambda *args, **kwargs: logs.append(str(args[0])),
+                )
+            )
+            self.assertEqual(len(files), 4)
+            self.assertEqual(os.listdir(tmp_str), ["seg_0001.mp3"])
+        self.assertEqual(len([line for line in logs if "2/4 TTS segments failed" in line]), 1)
 
     def test_generate_tts_uses_runner_and_logs(self):
         logs = []
