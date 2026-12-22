@@ -115,47 +115,96 @@ class RunTrackedTests(_CancelTestCase):
 
 
 class DiscardOnCancelTests(_CancelTestCase):
-    def _files(self, tmp):
-        paths = [os.path.join(tmp, name) for name in ("out.mp4", "out.srt")]
-        for path in paths:
-            Path(path).write_bytes(b"partial")
-        return paths
+    """Each job writes over the files of an earlier run ("old")."""
 
-    def test_a_stop_removes_the_partial_outputs(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            paths = self._files(tmp)
-            with self.assertRaises(job_cancel.JobCancelled):
-                with job_cancel.discard_on_cancel() as created:
-                    created.extend(paths)
-                    job_cancel.request_cancel()
-                    job_cancel.raise_if_cancelled()
-            self.assertEqual([p for p in paths if os.path.exists(p)], [])
+    def setUp(self):
+        super().setUp()
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.dir = Path(tmp.name)
+        self.old = self.dir / "out.srt"
+        self.old.write_text("old")
+        self.new = self.dir / "out.mp4"
+
+    def _content(self):
+        return {p.name: p.read_text() for p in self.dir.iterdir()}
+
+    def _job(self, end):
+        with job_cancel.discard_on_cancel() as outputs:
+            for path in (self.old, self.new):
+                outputs.add(str(path))
+                path.write_text("new")
+            outputs.add(str(self.new))         # written twice, as with Lip Sync
+            end()
+
+    def _stop(self):
+        job_cancel.request_cancel()
+        job_cancel.raise_if_cancelled()
+
+    def test_a_stop_removes_new_files_and_restores_the_earlier_ones(self):
+        with self.assertRaises(job_cancel.JobCancelled):
+            self._job(self._stop)
+        self.assertEqual(self._content(), {"out.srt": "old"})
+
+    def test_a_stop_before_writing_keeps_the_earlier_file(self):
+        with self.assertRaises(job_cancel.JobCancelled):
+            with job_cancel.discard_on_cancel() as outputs:
+                outputs.add(str(self.old))
+                self._stop()
+        self.assertEqual(self._content(), {"out.srt": "old"})
 
     def test_an_error_caused_by_a_killed_process_becomes_a_stop(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            paths = self._files(tmp)
-            with self.assertRaises(job_cancel.JobCancelled):
-                with job_cancel.discard_on_cancel() as created:
-                    created.extend(paths)
-                    job_cancel.request_cancel()
-                    raise RuntimeError("Wav2Lip failed (exit -15)")
-            self.assertEqual([p for p in paths if os.path.exists(p)], [])
+        def killed():
+            job_cancel.request_cancel()
+            raise RuntimeError("Wav2Lip failed (exit -15)")
+        with self.assertRaises(job_cancel.JobCancelled):
+            self._job(killed)
+        self.assertEqual(self._content(), {"out.srt": "old"})
 
     def test_an_ordinary_error_keeps_files_and_type(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            paths = self._files(tmp)
-            with self.assertRaises(RuntimeError):
-                with job_cancel.discard_on_cancel() as created:
-                    created.extend(paths)
-                    raise RuntimeError("disk full")
-            self.assertEqual([p for p in paths if os.path.exists(p)], paths)
+        with self.assertRaises(RuntimeError):
+            self._job(mock.Mock(side_effect=RuntimeError("disk full")))
+        self.assertEqual(self._content(), {"out.srt": "new", "out.mp4": "new"})
 
-    def test_success_keeps_the_outputs(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            paths = self._files(tmp)
-            with job_cancel.discard_on_cancel() as created:
-                created.extend(paths)
-            self.assertEqual([p for p in paths if os.path.exists(p)], paths)
+    def test_an_error_before_writing_restores_the_earlier_file(self):
+        with self.assertRaises(RuntimeError):
+            with job_cancel.discard_on_cancel() as outputs:
+                outputs.add(str(self.old))
+                raise RuntimeError("ffmpeg failed")
+        self.assertEqual(self._content(), {"out.srt": "old"})
+
+    def test_success_replaces_the_earlier_files(self):
+        self._job(lambda: None)
+        self.assertEqual(self._content(), {"out.srt": "new", "out.mp4": "new"})
+
+    def test_a_file_that_cannot_be_set_aside_is_never_deleted(self):
+        with mock.patch.object(job_cancel.os, "replace", side_effect=PermissionError):
+            with self.assertRaises(job_cancel.JobCancelled):
+                with job_cancel.discard_on_cancel() as outputs:
+                    outputs.add(str(self.old))
+                    self._stop()
+        self.assertEqual(self._content(), {"out.srt": "old"})
+
+
+class TranslationStopTests(_CancelTestCase):
+    def test_a_stop_ends_the_ollama_translation_between_sentences(self):
+        from videotranslator import ollama_translate
+        asked = []
+
+        def answer(*_args, **_kwargs):
+            asked.append(1)
+            job_cancel.request_cancel()
+            raise RuntimeError("stop here")
+        segments = [{"start": i, "end": i + 1, "text": f"Sentence number {i}."}
+                    for i in range(8)]
+        with mock.patch("requests.post", side_effect=answer), \
+                mock.patch.object(ollama_translate, "_ollama_health_check",
+                                  return_value=(True, "", "m")), \
+                self.assertRaises(job_cancel.JobCancelled):
+            ollama_translate.translate_with_ollama(
+                segments, "en", "it", api_url="http://127.0.0.1:1",
+                use_document_context=False)
+        self.assertLessEqual(len(asked), 2)
 
 
 class DownloadCancelTests(_CancelTestCase):

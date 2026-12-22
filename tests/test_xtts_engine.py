@@ -58,6 +58,27 @@ class XttsEngineTests(unittest.TestCase):
 
         self.assertIsNone(result)
 
+    def test_a_stop_ends_the_queue_after_the_sentence_in_progress(self):
+        from videotranslator import job_cancel
+        self.addCleanup(job_cancel.reset)
+        spoken = []
+
+        class StoppingModel(FakeTTSModel):
+            def tts_to_file(self, **kwargs):
+                spoken.append(kwargs["text"])
+                job_cancel.request_cancel()
+                super().tts_to_file(**kwargs)
+
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch("videotranslator.xtts_engine.build_vad_reference_tiered",
+                           return_value="ref.wav"), \
+                self.assertRaises(job_cancel.JobCancelled):
+            generate_tts_xtts(
+                [{"text_tgt": f"Frase numero {i}", "start": i, "end": i + 1} for i in range(8)],
+                "ref.wav", "it", tmp, tts_factory=lambda _name: StoppingModel(),
+                torch_module=FakeTorch(), log=lambda *a, **k: None)
+        self.assertEqual(len(spoken), 1)
+
     def test_generate_tts_xtts_uses_fake_model_and_sanitizes_text(self):
         with tempfile.TemporaryDirectory() as tmp_str:
             ref = Path(tmp_str) / "ref.wav"

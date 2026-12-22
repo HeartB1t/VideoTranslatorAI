@@ -15,6 +15,7 @@ The CLI never requests a stop, so for it every check is a no-op.
 
 from __future__ import annotations
 
+import atexit
 import contextlib
 import os
 import subprocess
@@ -106,23 +107,91 @@ def run_tracked(cmd: Sequence[str], *, capture_output: bool = False,
     return subprocess.CompletedProcess(list(cmd), proc.returncode, stdout, stderr)
 
 
+class JobOutputs:
+    """Output files of one job, and what they replaced.
+
+    A stop must not cost the user the result of an earlier run: a file already
+    there is set aside when the job is about to write over it, and comes back
+    if the job is stopped.
+    """
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._written: dict[str, str | None] = {}    # path -> file set aside
+
+    def add(self, path: str) -> None:
+        """Call right before the job writes ``path``."""
+        with self._lock:
+            if path in self._written:
+                return
+            aside: str | None = None
+            if os.path.exists(path):
+                aside = f"{path}.previous"
+                try:
+                    os.replace(path, aside)
+                except OSError:
+                    # Open in a player on Windows: never delete what is not ours.
+                    return
+            self._written[path] = aside
+
+    def discard(self) -> None:
+        """The job was stopped: remove its files, put the earlier ones back."""
+        for path, aside in self._take():
+            with contextlib.suppress(OSError):
+                os.remove(path)
+            self._restore(path, aside)
+
+    def keep(self) -> None:
+        """The job ended (even with an error): its files replace the earlier ones."""
+        for path, aside in self._take():
+            if aside is None:
+                continue
+            if os.path.exists(path):
+                with contextlib.suppress(OSError):
+                    os.remove(aside)
+            else:
+                self._restore(path, aside)           # never written after all
+
+    def _take(self) -> list[tuple[str, str | None]]:
+        with self._lock:
+            items = list(self._written.items())
+            self._written.clear()
+            return items
+
+    @staticmethod
+    def _restore(path: str, aside: str | None) -> None:
+        if aside is not None:
+            with contextlib.suppress(OSError):
+                os.replace(aside, path)
+
+
 @contextlib.contextmanager
-def discard_on_cancel() -> Iterator[list[str]]:
-    """Yield a list for the output files a job writes; on a stop delete them.
+def discard_on_cancel() -> Iterator[JobOutputs]:
+    """Yield the :class:`JobOutputs` of a job; on a stop they are undone.
 
     A file the job finished writing before the stop would otherwise look like
     a result. Any error raised while a stop is pending (for example a tool
     that exits because it was terminated) is reported as :class:`JobCancelled`.
     """
-    created: list[str] = []
+    outputs = JobOutputs()
+
+    def at_exit() -> None:
+        # The app was closed on a running job: its thread may never get here.
+        if _cancel_event.is_set():
+            outputs.discard()
+
+    atexit.register(at_exit)
     try:
-        yield created
+        yield outputs
     except BaseException as exc:
         if not _cancel_event.is_set():
+            outputs.keep()
             raise
-        for path in created:
-            with contextlib.suppress(OSError):
-                os.remove(path)
+        outputs.discard()
         if isinstance(exc, JobCancelled):
             raise
         raise JobCancelled() from exc
+    else:
+        outputs.keep()
+    finally:
+        atexit.unregister(at_exit)

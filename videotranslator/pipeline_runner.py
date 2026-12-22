@@ -185,7 +185,8 @@ def translate_video(
         print(f"[i] XTTS speed={effective_xtts_speed:.2f} ({_ratio_note}){' [aggressive merge]' if merge_aggressive else ''}", flush=True)
 
     # discard_on_cancel: a stop from the GUI removes the outputs this run
-    # wrote (subtitles, metrics, video), so nothing half-made looks finished.
+    # wrote (subtitles, metrics, video), so nothing half-made looks finished,
+    # and brings back the ones of an earlier run.
     with tempfile.TemporaryDirectory(prefix="vidtrans_") as tmp_dir, \
             discard_on_cancel() as created_outputs:
         audio_raw = os.path.join(tmp_dir, "audio_raw.wav")
@@ -451,8 +452,8 @@ def translate_video(
         if not no_subs or subs_only:
             # In --subs-only mode the subtitle file is the requested artifact,
             # so it takes precedence over a contradictory no_subs flag.
+            created_outputs.add(output_base + ".srt")
             srt_path = save_subtitles(segments, output_base)
-            created_outputs.append(srt_path)
 
         if subs_only:
             print("\n[+] --subs-only mode complete.")
@@ -524,7 +525,7 @@ def translate_video(
                     "another voice engine."
                 )
         duration  = get_duration(video_in)
-        created_outputs.append(output_base + "_metrics.csv")
+        created_outputs.add(output_base + "_metrics.csv")
         track     = build_dubbed_track(
             segments, tts_files, bg_path, duration, tmp_dir,
             metrics_csv_path=output_base + "_metrics.csv",
@@ -532,7 +533,7 @@ def translate_video(
             difficulty_profile=_resolved_profile,
         )
         raise_if_cancelled()
-        created_outputs.append(output)
+        created_outputs.add(output)
         mux_video(
             video_in, track, output,
             original_audio_input=video_in if keep_original_audio else None,

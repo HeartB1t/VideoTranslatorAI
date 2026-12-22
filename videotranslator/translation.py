@@ -5,6 +5,7 @@ from __future__ import annotations
 import threading
 import time
 
+from videotranslator.job_cancel import raise_if_cancelled
 from videotranslator.quality_flags import (
     FLAG_TRANSLATION_FALLBACK,
     add_quality_flag,
@@ -133,6 +134,7 @@ def _translate_with_marian(segments: list[dict], src: str, target: str) -> list[
         results: list[str] = []
         batch_size = 8
         for i in range(0, len(texts), batch_size):
+            raise_if_cancelled()
             batch = texts[i:i + batch_size]
             # Preserve empty strings to keep indices aligned
             non_empty_idx = [j for j, t in enumerate(batch) if t]
@@ -311,6 +313,7 @@ def translate_segments(
         failed_idx: set[int] = set()
         try:
             for i in range(0, len(idx_nonempty), BATCH):
+                raise_if_cancelled()
                 chunk_idx = idx_nonempty[i:i + BATCH]
                 payload = [("target_lang", deepl_target)]
                 if deepl_source:
@@ -406,6 +409,7 @@ def translate_segments(
     n_failed = 0
     translated = []
     for i, seg in enumerate(segments):
+        raise_if_cancelled()
         text = (seg.get("text") or "").strip()
         failed = False
         if not text:

@@ -28,6 +28,7 @@ import uuid
 from pathlib import Path
 from typing import Any, Callable
 
+from .job_cancel import raise_if_cancelled
 from .platforms import loopback_ipv4
 from .tts_reference import build_vad_reference_tiered, extract_speaker_reference
 from .tts_text_sanitizer import sanitize_for_tts
@@ -221,6 +222,7 @@ def ensure_model(
     client.start_download(model)
     deadline = clock() + wait_s
     while clock() < deadline:
+        raise_if_cancelled()
         sleep(poll_s)
         try:
             statuses = client.model_status()
@@ -317,6 +319,7 @@ def generate_tts_voicebox(
         files: list[str] = []
         total = len(segments)
         for index, seg in enumerate(segments):
+            raise_if_cancelled()
             out = os.path.join(tmp_dir, f"seg_{index:04d}.wav")
             files.append(out)
             text = sanitize_for_tts((seg.get("text_tgt") or seg.get("text") or "").strip())
