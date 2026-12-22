@@ -163,6 +163,7 @@ class LiveMixin:
             "ollama_url": self._ollama_url_var.get().strip(),
             "ollama_model": self._ollama_model_var.get().strip(),
             "tts_opts": self._live_tts_opts(),
+            "hotwords": _g._parse_hotwords_gui(self._hotwords_var.get()),
         }
         # The slider is the file buffer (4-30 s) on files, the stream delay
         # (6-30 s) on links: each has its own key and range.

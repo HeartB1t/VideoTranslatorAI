@@ -301,7 +301,7 @@ class PersistentWhisper:
     _GPU = ("large-v3-turbo", "cuda", "float16", 5)
     _CPU = ("small", "cpu", "int8", 1)
 
-    def __init__(self, *, device_policy: str = "auto", hotwords: str | None = None,
+    def __init__(self, *, device_policy: str = "auto", hotwords: list[str] | None = None,
                  model: str | None = None, whisper_model_cls=None, torch_module=None,
                  log: Callable[[str], None] = lambda _m: None) -> None:
         self._hotwords = hotwords

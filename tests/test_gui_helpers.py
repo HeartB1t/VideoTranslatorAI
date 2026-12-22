@@ -418,7 +418,7 @@ class ModelChoicesTests(unittest.TestCase):
 class LaunchLiveSessionConfigTests(unittest.TestCase):
     """What the window settings put into a live session's configuration."""
 
-    def _launch(self, config, *, el_key="", source="/v.mp4"):
+    def _launch(self, config, *, el_key="", source="/v.mp4", keywords=""):
         bar = Mock()
         bar.current_settings.return_value = {
             "mode": "delayed", "delay": 8.0, "engine": "marian", "dub": False,
@@ -427,6 +427,7 @@ class LaunchLiveSessionConfigTests(unittest.TestCase):
             _live_bar=bar, _lang_tgt=_Var("it"), _lang_src=_Var("en"),
             _player_controller=Mock(state=SimpleNamespace(position=0.0), paused=False),
             _live_voice_for=lambda tgt: "it-IT-X", _deepl_key_var=_Var(""),
+            _hotwords_var=_Var(keywords),
             _ollama_url_var=_Var(""), _ollama_model_var=_Var(""),
             _voice_backend=None, _player_backend=Mock(), _player_clock=Mock(),
             _player_log=Mock(), _log_line=Mock(), _s=lambda key: key,
@@ -456,6 +457,11 @@ class LaunchLiveSessionConfigTests(unittest.TestCase):
         app = SimpleNamespace(_player_backend=Mock(), _player_controller=Mock(
             state=SimpleNamespace(item=SimpleNamespace(path=joined, kind="source"))))
         self.assertEqual(gui.App._live_media_path(app), "https://cdn/a?b=%2C2")
+
+    def test_the_keywords_reach_the_live_speech_recognition(self):
+        self.assertEqual(self._launch({}, keywords="Nmap, Kali Linux").hotwords,
+                         ["Nmap", "Kali Linux"])
+        self.assertIsNone(self._launch({}).hotwords)
 
     def test_file_slider_is_the_file_buffer(self):
         settings = self._launch({}).settings
