@@ -260,6 +260,9 @@ _GRACE = {"delayed": 1.5, "live": 6.0}
 _KEEP_HISTORY_S = 120.0
 _MAX_SEGMENTS = 2000
 _MAX_CLIP_CACHE = 2000
+# A line the TTS could not take is asked again only while its moment is at least
+# this far (media seconds); closer than that it gets one last request.
+_RETRY_MIN_SLACK_S = 5.0
 _ACTIVE_DUB = frozenset(("translated", "synth", "ready", "preloaded", "playing"))
 _SUB_MIN_DISPLAY_S = 1.5
 _CAPTION_CLEAR_TAIL_S = 0.3
@@ -329,6 +332,10 @@ class DubScheduler:
                                                # preloaded/playing/done/dropped/
                                                # skipped (jumped over by a seek,
                                                # or passed while the dub was off)
+        # Lines the TTS could not take, asked again later: seg_id -> (mono time of
+        # the next request, failed attempts). See retry_later.
+        self._retry: dict[int, tuple[float, int]] = {}
+        self._last_mono = 0.0
         self._clips: dict[int, object] = {}    # seg_id -> Clip
         self._clip_cache: dict[tuple, object] = {}  # (rstart, rend, tgt) -> Clip
         self._preloaded: int | None = None
@@ -400,6 +407,7 @@ class DubScheduler:
     def clip_ready(self, seg_id: int, gen: int, clip: object | None,
                    reason: str | None = None) -> bool:
         """Consume a synthesized clip (or a failure) for a requested segment."""
+        self._retry.pop(seg_id, None)
         seg = self._segments.get(seg_id)
         if seg is None or seg.gen != gen:
             return False
@@ -426,6 +434,31 @@ class DubScheduler:
             return False
         self._store_clip(seg, clip)
         self._dub_state[seg_id] = "ready"
+        return True
+
+    def retry_later(self, seg_id: int, gen: int, *, delay_s: float,
+                    max_failures: int | None = None) -> bool:
+        """Put a requested line back in the queue instead of losing it.
+
+        The translation can run minutes ahead of the picture, so a short network
+        outage must not silence lines that are far from their moment. False when
+        the line is needed too soon, or already failed ``max_failures`` times
+        (None: the request never left, nothing to count): the caller then reports
+        it lost. A line waiting here never holds the picture (``_dub_pending``).
+        """
+        seg = self._segments.get(seg_id)
+        if (seg is None or seg.gen != gen or not self._dub or self._mode == "live"
+                or self._dub_state.get(seg_id) != "synth" or self._last_now is None
+                or seg.start - self._lead - self._last_now <= _RETRY_MIN_SLACK_S):
+            return False
+        failures = self._retry.get(seg_id, (0.0, 0))[1]
+        if max_failures is not None:
+            failures += 1
+            if failures >= max_failures:
+                return False
+            delay_s *= 2 ** (failures - 1)
+        self._retry[seg_id] = (self._last_mono + delay_s, failures)
+        self._dub_state[seg_id] = "translated"
         return True
 
     def _store_clip(self, seg: LiveSegment, clip: object) -> None:
@@ -473,6 +506,8 @@ class DubScheduler:
     def set_dub(self, on: bool) -> list[object]:
         was_on = self._dub
         self._dub = on
+        if on != was_on:
+            self._retry.clear()
         actions: list[object] = []
         if not on:
             if self._playing is not None or self._preloaded is not None:
@@ -646,6 +681,7 @@ class DubScheduler:
                      pacer_paused: bool = False) -> list[object]:
         actions: list[object] = []
         live = self._mode == "live"
+        self._last_mono = mono
         # Safety net: a recovery armed but never reaching "playing" (a lost
         # preload/expire path) must not pin the pacer forever. Past a wall-clock
         # bound, release it so _run_pacer can resume and the session can drain.
@@ -711,9 +747,13 @@ class DubScheduler:
                 actions.append(Drop(seg.seg_id, "expired"))
                 self._dub_state[seg.seg_id] = "dropped"
                 self._dub_dropped += 1
+                self._retry.pop(seg.seg_id, None)
                 continue
             if st == "synth":
                 continue                      # already requested, awaiting a result
+            if (mono < self._retry.get(seg.seg_id, (0.0, 0))[0]
+                    and seg.start - self._lead - now > _RETRY_MIN_SLACK_S):
+                continue                      # its turn comes later (retry_later)
             if in_flight >= self._max_in_flight:
                 continue
             rate = int(self._rate_for(seg.text_tgt, self._slot_len(seg)))
@@ -976,9 +1016,10 @@ class DubScheduler:
 
         "translated"/"synth" are still coming; every other state (ready,
         preloaded, playing, done, dropped) is resolved, so a dropped or rejected
-        clip never leaves a permanent hole that stalls the pacer.
+        clip never leaves a permanent hole that stalls the pacer. Nor does a line
+        waiting for the TTS to answer again.
         """
-        return (self._dub and self._dub_eligible(seg)
+        return (self._dub and self._dub_eligible(seg) and seg.seg_id not in self._retry
                 and self._dub_state.get(seg.seg_id) in ("translated", "synth"))
 
     def ready_until(self, now: float) -> float:
@@ -1008,7 +1049,7 @@ class DubScheduler:
         for seg in sorted(self._segments.values(), key=lambda item: item.start):
             if not self._caption_ready(seg):
                 continue
-            if (self._dub and self._dub_eligible(seg)
+            if (self._dub and self._dub_eligible(seg) and seg.seg_id not in self._retry
                     and self._dub_state.get(seg.seg_id) not in resolved):
                 continue
             return True
@@ -1051,6 +1092,7 @@ class DubScheduler:
         if self._shown is not None:
             self._shown = None
             actions.append(ClearSubtitle())
+        self._retry.clear()
         if self._dub:
             actions.extend(self._dub_reset())    # stop any clip, unduck
         if restart:

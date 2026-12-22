@@ -48,6 +48,9 @@ class _Breaker:
     def record_failure(self, *, kind):
         self.failures.append(kind)
 
+    def release_probe(self):
+        pass
+
     def record_success(self):
         self.successes += 1
 

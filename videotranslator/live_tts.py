@@ -306,11 +306,12 @@ class EdgeClipSynth:
     def submit(self, seg_id: int, gen: int, text: str, rate_pct: int,
                deadline_mono: float) -> bool:
         if (not self._ready.is_set() or self._loop is None or self._stopping.is_set()
-                or not self._breaker.allow()
                 or deadline_mono - self._clock() <= 0):
             return False
         with self._flight_lock:
-            if self._in_flight >= self._max_in_flight:
+            # The breaker is asked last: allow() may hand out its single probe,
+            # and a request refused after it would leave the breaker waiting.
+            if self._in_flight >= self._max_in_flight or not self._breaker.allow():
                 return False
             self._in_flight += 1
         try:
@@ -319,6 +320,7 @@ class EdgeClipSynth:
         except RuntimeError:
             with self._flight_lock:
                 self._in_flight = max(0, self._in_flight - 1)
+            self._breaker.release_probe()
             return False
         return True
 
@@ -385,6 +387,7 @@ class EdgeClipSynth:
         try:
             clean = self._clean(text)
             if not clean:
+                self._breaker.release_probe()
                 self.results.put((seg_id, gen, None, "empty"))
                 return
             async with self._sem:
@@ -393,6 +396,7 @@ class EdgeClipSynth:
                     await self._sleep(wait)
                 self._last_start = self._clock()
                 if deadline - self._clock() < 0.3:
+                    self._breaker.release_probe()
                     self.results.put((seg_id, gen, None, "late"))
                     return
                 clip, detail = await self._synth(seg_id, gen, clean, rate_pct,
@@ -411,6 +415,7 @@ class EdgeClipSynth:
         except asyncio.CancelledError:
             raise
         except Exception as exc:                # noqa: BLE001 - never crash the loop
+            self._breaker.release_probe()
             self.results.put((seg_id, gen, None, error_detail(exc)))
         finally:
             with self._flight_lock:

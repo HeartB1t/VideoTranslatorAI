@@ -1880,6 +1880,100 @@ class LiveSessionDubTests(unittest.TestCase):
                 sess._tick_once(time.monotonic())
                 self.assertNotIn(old_id, sess._scheduler._dub_state)
 
+    def _run_outage(self, outage, *, lines=60, until=275.0, start=30.0):
+        """Dub ``lines`` sentences, 4 s apart and all translated at once, on a TTS
+        that is unreachable during ``outage``; returns (session, spoken ids, log).
+        """
+        clock = SimpleNamespace(t=1000.0)
+        breaker = _Breaker(cooldown_s=15.0, max_cooldown_s=30.0, clock=lambda: clock.t)
+        flying, logged = [], []
+
+        class Synth(_FakeSynth):
+            def submit(self, seg_id, gen, text, rate, deadline):
+                if len(flying) >= 8 or not breaker.allow():
+                    return False
+                down = outage[0] <= clock.t - 1000.0 < outage[1]
+                flying.append((clock.t + (3.0 if down else 0.5), seg_id, gen, down))
+                return True
+
+        with tempfile.TemporaryDirectory() as tmp:
+            synth = Synth()
+            sess, _v, _voice, _s, view = _dub_session(tmp, media=0.0, synth=synth)
+            sess._clock = lambda: clock.t
+            sess._log = logged.append
+            sess._start_dub()
+            for i in range(lines):
+                seg = _dub_seg(f"frase {i}", start=start + 4 * i, end=start + 3 + 4 * i)
+                seg.seg_id = i
+                sess.submit_segment(seg)
+            spoken = set()
+            while clock.t < 1000.0 + until:
+                for item in [x for x in flying if x[0] <= clock.t]:
+                    flying.remove(item)
+                    _at, seg_id, gen, down = item
+                    if down:
+                        breaker.record_failure(kind="tts")
+                        synth.push(seg_id, gen, None, "error: ClientConnectorError")
+                    else:
+                        breaker.record_success()
+                        synth.push(seg_id, gen, Clip(seg_id, gen, f"/{seg_id}.mp3", 2.0,
+                                                     "+0%", 0.0, 2.0))
+                view.media = clock.t - 1000.0
+                sess._last_pacer_mono = 1e9
+                sess._tick_once(clock.t)
+                if sess._voice_state == "playing" and sess._scheduler._playing is not None:
+                    spoken.add(sess._scheduler._playing)
+                    if view.media > sess._scheduler._expected_end - 0.1:
+                        sess._voice_state = "idle"
+                clock.t += 0.1
+            return sess, spoken, logged
+
+    def test_a_short_outage_loses_no_line_that_is_still_far(self):
+        # A real session: 20 s without network cost every line translated for the
+        # next minutes, although each had minutes left before its moment.
+        sess, spoken, logged = self._run_outage((1.0, 21.0))
+        self.assertEqual([line for line in logged if " lost " in line], [])
+        self.assertEqual(spoken, set(range(60)))
+        self.assertEqual(sess._scheduler.metrics()["voice_dropped"], 0.0)
+        self.assertEqual(sum("does not answer" in line for line in logged), 1)
+        self.assertEqual(sum("answers again" in line for line in logged), 1)
+        self.assertIsNone(sess.status().warning_key)
+
+    def test_a_long_outage_loses_only_the_lines_whose_moment_came(self):
+        sess, spoken, logged = self._run_outage((0.0, 100.0))
+        lost = [line for line in logged if " lost " in line]
+        self.assertTrue(lost)
+        self.assertEqual(len(lost) + len(spoken), 60)
+        self.assertTrue(set(range(27, 60)) <= spoken, sorted(spoken))
+
+    def test_a_line_waiting_for_the_voice_does_not_hold_the_picture(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            synth = _FakeSynth(submit_ok=False)
+            sess, _v, _voice, _s, _view = _dub_session(tmp, media=1.0, synth=synth)
+            sess._start_dub()
+            sess._last_pacer_mono = 1e9
+            sess.submit_segment(_dub_seg("ciao", start=60.0, end=62.0))
+            sess._tick_once(time.monotonic())
+            self.assertEqual(sess._scheduler._dub_state.get(0), "translated")
+            self.assertEqual(sess._scheduler.ready_until(1.0), 62.0)
+            self.assertTrue(sess._scheduler.startup_ready)
+
+    def test_a_line_that_always_fails_is_not_asked_forever(self):
+        for reason, asked in (("error: NoAudioReceived", 4), ("elevenlabs_timeout", 2),
+                              ("empty", 1)):
+            with self.subTest(reason), tempfile.TemporaryDirectory() as tmp:
+                sess, _v, _voice, synth, _view = _dub_session(tmp, media=1.0)
+                sess._start_dub()
+                sess._last_pacer_mono = 1e9
+                sess.submit_segment(_dub_seg("ciao", start=600.0, end=602.0))
+                for step in range(40):
+                    before = len(synth.submitted)
+                    sess._tick_once(100.0 + 5 * step)
+                    if len(synth.submitted) > before:
+                        synth.push(0, 0, None, reason)
+                self.assertEqual(len(synth.submitted), asked)
+                self.assertEqual(sess._scheduler._dub_state.get(0), "dropped")
+
     def test_rejected_tts_marks_the_segment_dropped_not_synth(self):
         # review finding 1: a submit that returns False must drop the segment, or
         # it stays "synth" forever and stalls the pacer.

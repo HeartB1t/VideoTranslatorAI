@@ -49,6 +49,9 @@ class _FakeBreaker:
     def allow(self):
         return self._allow
 
+    def release_probe(self):
+        pass
+
     def record_success(self):
         self.successes += 1
 

@@ -31,7 +31,8 @@ class CircuitBreaker:
     it for a cooldown that doubles on every reopen (``cooldown_s`` up to
     ``max_cooldown_s``). When the cooldown elapses the next ``allow()`` returns
     a single half-open probe; its success closes the breaker, its failure
-    reopens with a longer cooldown. A ``quota`` failure opens the breaker for
+    reopens with a longer cooldown. Failures of calls sent before it opened do
+    not count again while it is open. A ``quota`` failure opens the breaker for
     the rest of the session. ``record_failure`` returns a warning code the first
     time an open episode begins, then ``None`` until the next success.
     """
@@ -78,6 +79,12 @@ class CircuitBreaker:
         # half_open: the probe is already out, wait for its result
         return False
 
+    def release_probe(self) -> None:
+        """The allowed call never reached the engine: the next one is the probe."""
+        if self._state == "half_open":
+            self._state = "open"
+            self._open_until = self._clock()
+
     def record_success(self) -> None:
         self._failures.clear()
         self._state = "closed"
@@ -94,6 +101,8 @@ class CircuitBreaker:
             return self._report(kind)
         if self._state == "half_open":
             return self._open(now, kind)
+        if self._state == "open":
+            return None     # sent before it opened: the same outage, no longer pause
         self._failures.append(now)
         cutoff = now - self._window_s
         while self._failures and self._failures[0] < cutoff:

@@ -346,8 +346,9 @@ class ElevenLabsClipSynth:
                deadline_mono: float) -> bool:
         with self._lock:
             if (not self._started or self._stopping.is_set() or self.fatal
-                    or not self._breaker.allow() or self._in_flight >= self._max_in_flight
-                    or deadline_mono - self._clock() <= 0):
+                    or self._in_flight >= self._max_in_flight
+                    or deadline_mono - self._clock() <= 0
+                    or not self._breaker.allow()):      # last: it may be the only probe
                 return False
             self._in_flight += 1
         self._requests.put((seg_id, gen, text, rate_pct, deadline_mono))
@@ -384,10 +385,12 @@ class ElevenLabsClipSynth:
              deadline: float) -> None:
         clean = self._sanitize(text) if self._sanitize else (text or "").strip()
         if not clean:
+            self._breaker.release_probe()
             self.results.put((seg_id, gen, None, "empty"))
             return
         remaining = deadline - self._clock()
         if remaining < 0.3:
+            self._breaker.release_probe()
             self.results.put((seg_id, gen, None, "late"))
             return
         try:
@@ -416,10 +419,10 @@ class ElevenLabsClipSynth:
         if self._stopping.is_set():
             return
         clip = self._write_clip(seg_id, gen, audio, rate_pct)
+        self._breaker.record_success()          # the service answered
         if clip is None:
             self.results.put((seg_id, gen, None, "elevenlabs_write"))
             return
-        self._breaker.record_success()
         self.results.put((seg_id, gen, clip, None))
 
     def _write_clip(self, seg_id: int, gen: int, audio: bytes, rate_pct: int) -> Clip | None:
@@ -472,6 +475,11 @@ class FallbackClipSynth:
     def name(self) -> str:
         return getattr(self._fallback, "name", "edge-tts") if self._fallback else \
             self._primary.name
+
+    @property
+    def fatal(self) -> str | None:
+        """The account error that ended the voice, with no fallback to take over."""
+        return self._primary.fatal if self._fallback is None else None
 
     def start(self) -> None:
         self._primary.start()

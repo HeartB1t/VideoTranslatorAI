@@ -92,6 +92,24 @@ class CircuitBreakerTests(unittest.TestCase):
         b.record_failure(kind="error")
         self.assertAlmostEqual(b.retry_in_s(), 4.0, places=3)
 
+    def test_late_failures_of_the_same_outage_do_not_lengthen_the_pause(self):
+        clock = _Clock()
+        br = CircuitBreaker(clock=clock)
+        for _ in range(9):              # 3 open it, 6 were already on their way
+            br.record_failure(kind="tts")
+        self.assertAlmostEqual(br.retry_in_s(), 30.0)
+
+    def test_a_probe_that_never_left_is_given_back(self):
+        clock = _Clock()
+        br = CircuitBreaker(clock=clock)
+        for _ in range(3):
+            br.record_failure(kind="tts")
+        clock.t += 31.0
+        self.assertTrue(br.allow())
+        self.assertFalse(br.allow())
+        br.release_probe()
+        self.assertTrue(br.allow())
+
     def test_cooldown_capped(self):
         b = self._breaker(threshold=1, cooldown_s=100, max_cooldown_s=150)
         b.record_failure(kind="error")         # 100

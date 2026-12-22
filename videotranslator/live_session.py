@@ -52,7 +52,7 @@ class LiveConfig:
     settings: LiveSettings
     session_dir: Path
     device_policy: str = "auto"   # "auto" | "cpu"
-    hotwords: str | None = None
+    hotwords: list[str] | None = None
     engine_opts: dict = field(default_factory=dict, repr=False)
     tts_opts: dict = field(default_factory=dict, repr=False)
 
@@ -439,6 +439,7 @@ class LiveSession:
         # Dub/voice state (design 4.11). The voice backend and the TTS worker are
         # created lazily on start(); the scheduler drives them through _execute.
         self._synth: Any = None
+        self._tts_outage = False        # failed voice lines are waiting to be asked again
         self._voice_state = "idle"          # idle | preloaded | playing | fading
         self._voice_fade: FadeRamp | None = None   # StopClip(fade_s) in progress
         self._bridge = getattr(video, "bridge", None)
@@ -517,7 +518,10 @@ class LiveSession:
             return False
         try:
             synth = self._factories.tts(
-                out_dir=self._cfg.session_dir / "clips", breaker=CircuitBreaker(),
+                out_dir=self._cfg.session_dir / "clips",
+                # One probe every 15-30 s is gentle enough, and the voice comes
+                # back soon after a long outage.
+                breaker=CircuitBreaker(cooldown_s=15.0, max_cooldown_s=30.0),
                 thread_factory=self._thread_factory, clock=self._clock)
             if synth is None:
                 self._disable_dub(None)
@@ -883,7 +887,12 @@ class LiveSession:
                 return
             except Exception:
                 return
+            if clip is None and self._retry_voice(seg_id, gen, str(reason or "error")):
+                continue
             accepted = self._scheduler.clip_ready(seg_id, gen, clip, reason)
+            if clip is not None and self._tts_outage:
+                self._tts_outage = False
+                self._log("live: the voice service answers again")
             if clip is None:
                 detail = str(reason or "TTS synthesis failed")
                 self._log(f"live: voice line {seg_id} lost (tts_failed: {detail})")
@@ -911,6 +920,29 @@ class LiveSession:
                             self._status.warning_key = None
                             self._status.warning_params = {}
                             self._status.warning_action = None
+
+    def _retry_voice(self, seg_id: int, gen: int, reason: str | None) -> bool:
+        """Queue again a voice line the TTS refused (reason None) or failed.
+
+        Not for a failure that would only repeat (nothing to say, an account
+        problem, a full disk). ElevenLabs gets one retry: a timed-out request
+        may have been billed.
+        """
+        if self._synth is None or getattr(self._synth, "fatal", None):
+            return False
+        if reason is None:
+            queued = self._scheduler.retry_later(seg_id, gen, delay_s=2.0)
+        elif reason in ("empty", "elevenlabs_write"):
+            return False
+        else:
+            queued = self._scheduler.retry_later(
+                seg_id, gen, delay_s=5.0,
+                max_failures=2 if reason.startswith("elevenlabs_") else 4)
+            if queued and not self._tts_outage:
+                self._tts_outage = True
+                self._log("live: the voice service does not answer, the next voice "
+                          f"lines will be asked again ({reason})")
+        return queued
 
     def _calibrate_lead(self) -> None:
         """Feed the voice position to the lead calibrator (first clips only)."""
@@ -1078,13 +1110,16 @@ class LiveSession:
                 ok = self._synth is not None and self._synth.submit(
                     action.seg_id, action.gen, action.text,
                     action.rate_pct, action.deadline_mono)
-                if not ok:
+                if not ok and not self._retry_voice(action.seg_id, action.gen, None):
                     # Rejected (no worker, breaker open, in-flight full, deadline
                     # passed): mark it dropped now so it never stays "synth" and
                     # stalls the pacer waiting for a result that will not come.
                     self._scheduler.clip_ready(action.seg_id, action.gen, None,
                                                "rejected")
                     self._log_lost_voice(action.seg_id, "rejected")
+                    if self._tts_outage:
+                        self._set_warning("tts_unavailable",
+                                          getattr(self._synth, "name", self._cfg.tts_name))
             elif isinstance(action, PreloadClip):
                 if self._voice is not None:
                     self._voice.preload(action.path, skip_s=action.skip_s)
