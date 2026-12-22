@@ -186,6 +186,8 @@ class BuildMixin:
         # Pasted full paths of files/folders go to the input list.
         self._url_text.bind("<<Paste>>", self._on_url_paste, add="+")
         self._url_text.bind("<<PasteSelection>>", self._on_url_paste, add="+")
+        self._url_text.bind("<KeyRelease>", self._refresh_url_note, add="+")
+        # The widgets are created in the Tab order: field, Download, Stop.
         # The buttons stack in one column, Stop under "Download and Translate":
         # side by side they took the width the URL field needs.
         url_buttons = _g.tk.Frame(url_row, bg=_g.CARD)
@@ -201,8 +203,12 @@ class BuildMixin:
         # Packed before the text field so the fixed-size buttons keep their width
         url_buttons.pack(side="right", padx=(6, 0), anchor="n")
         self._url_text.pack(side="left", fill="both", expand=True)
-        # Keyboard traversal follows stacking order: keep the field before the buttons
-        self._url_text.lift(url_buttons)
+        # Why a path left in the field was not added; shown only when there is one.
+        self._url_row = url_row
+        self._url_rejected = []
+        self._lbl_url_note = _g.tk.Label(
+            inner, text="", bg=_g.CARD, fg=_g.FG, font="VT.Small",
+            wraplength=_g._HINT_WRAP, justify="left")
 
         # ── Audio/music extraction ──────────────────────────────────────────
         from videotranslator import audio_extract
@@ -557,8 +563,9 @@ class BuildMixin:
         for sequence in ("<FocusOut>", "<Return>", "<KP_Enter>"):
             self._hf_token_entry.bind(sequence, self._persist_hf_token, add="+")
         self._lbl_hf_saved = _g.tk.Label(
-            _hf_line, text="", bg=_g.SURFACE, fg=_g.FG2, font="VT.Small")
-        self._lbl_hf_saved.pack(side="left", padx=(6, 0))
+            self._hf_row, text="", bg=_g.SURFACE, fg=_g.FG2, font="VT.Small",
+            wraplength=_g._HINT_WRAP, justify="left")
+        self._lbl_hf_saved.pack(anchor="w", pady=(2, 0))
         self._lbl_hf_hint = _g.tk.Label(
             self._hf_row, text=self._s("hint_hf_token"),
             bg=_g.SURFACE, fg=_g.FG2, font="VT.Italic",
@@ -765,13 +772,13 @@ class BuildMixin:
         _ws, self._btn = self._flat_btn(
             start_row, primary=True, text=self._s("btn_start"),
             command=self._start, font="VT.Large", padx=24, pady=8)
-        # Stop for the running file job: enabled only while one runs.
+        # Stop for the running file job: enabled only while one runs. Created
+        # after Start, so Tab reaches Start first.
         _wst, self._btn_stop = self._flat_btn(
             start_row, danger=True, text=self._s("btn_stop_job"), command=self._stop_job,
             font="VT.Large", padx=16, pady=8, state="disabled")
         _wst.pack(side="right", padx=(6, 0))
         _ws.pack(side="left", fill="x", expand=True)
-        _ws.lift(_wst)
 
         # Status row below button
         status_row = _g.tk.Frame(inner, bg=_g.CARD)

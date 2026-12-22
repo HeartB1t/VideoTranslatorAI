@@ -441,6 +441,12 @@ def _cli(argv: Sequence[str] | None = None) -> None:
         except (TranslationUnavailableError, TtsUnavailableError) as exc:
             print(f"[!] {exc}", flush=True)
             failed_inputs.append(f)
+        except (RuntimeError, OSError) as exc:
+            # A corrupt file must not stop the rest of a batch.
+            if len(files) == 1:
+                raise
+            print(f"[!] Translation failed for {f}: {type(exc).__name__}: {exc}", flush=True)
+            failed_inputs.append(f)
     if failed_inputs:
         if len(files) > 1:
             print(batch_failure_summary(failed_inputs, len(files), is_url=is_probable_url),

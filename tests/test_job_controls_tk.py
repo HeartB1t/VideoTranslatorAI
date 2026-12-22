@@ -1,7 +1,10 @@
 """Collaudo follow-ups on the real Tk widgets: Stop buttons, HF token field,
-close log line, subtitle editor hint and keyboard edit."""
+pasted paths, close log line, subtitle editor hint and keyboard edit."""
 
+import os
+import tempfile
 import unittest
+from tkinter import font as tkfont
 from unittest import mock
 
 from test_ui_theme_tk import HAS_DISPLAY, built_app
@@ -24,6 +27,16 @@ class JobControlsTkTests(unittest.TestCase):
         while not app.winfo_viewable() and time.monotonic() < deadline:
             app.update()
             time.sleep(0.01)
+
+    @staticmethod
+    def _settle(app):
+        for _ in range(4):
+            app.update()
+
+    def _type_urls(self, app, *lines):
+        app._url_focus_in()
+        app._url_text.delete("1.0", "end")
+        app._url_text.insert("1.0", "\n".join(lines))
 
     def _log_text(self, app):
         return app._log.get("1.0", "end")
@@ -115,6 +128,127 @@ class JobControlsTkTests(unittest.TestCase):
             save.assert_called_once_with(token)
             self.assertEqual(app._lbl_hf_saved.cget("text"), "Hugging Face token saved.")
             self.assertNotIn(token, self._log_text(app))
+
+    def test_a_token_saved_by_a_job_start_is_removed_when_the_field_is_emptied(self):
+        # Tk buttons take no focus on click: the job start is the first save.
+        with built_app({"ui_theme": "graphite", "ui_lang": "en"}) as (gui, app, _), \
+                mock.patch.object(gui, "save_hf_token", return_value="keyring"), \
+                mock.patch.object(gui, "delete_hf_token", return_value=True) as delete:
+            app._hf_token_saved = ""
+            app._hf_token_var.set("hf_x")
+            app._use_diarization.set(True)
+            app._snapshot_params()
+            app._hf_token_var.set("")
+            app._persist_hf_token()
+            delete.assert_called_once_with()
+
+    def test_hf_token_confirmation_is_not_clipped(self):
+        for lang in ("de", "ru", "pl"):
+            with built_app({"ui_theme": "graphite", "ui_lang": lang}) as (gui, app, _):
+                self._show(app)
+                app._hf_row.master.pack(fill="x")            # open its section
+                app._hf_row.grid()
+                for mode in ("keyring", "session"):
+                    with self.subTest(lang=lang, mode=mode), \
+                            mock.patch.object(gui, "save_hf_token", return_value=mode):
+                        app._hf_token_saved = ""
+                        app._hf_token_var.set("hf_x")
+                        app._persist_hf_token()
+                        self._settle(app)
+                        label = app._lbl_hf_saved
+                        self.assertTrue(label.winfo_ismapped())
+                        self.assertLessEqual(label.winfo_reqwidth(), label.winfo_width())
+                        self.assertLessEqual(label.winfo_reqheight(), label.winfo_height())
+                        # As wide as it asks is not enough: inside the column too.
+                        right = label.winfo_rootx() + label.winfo_width()
+                        column = app._right_canvas
+                        self.assertLessEqual(right, column.winfo_rootx() + column.winfo_width())
+
+    def test_rejected_paths_stay_in_the_field_with_a_visible_reason(self):
+        with tempfile.TemporaryDirectory() as tmp, \
+                built_app({"ui_theme": "graphite", "ui_lang": "en"}) as (gui, app, _):
+            self._show(app)
+            missing = os.path.join(tmp, "typo.mp4")
+            url = "https://youtu.be/x"
+            self._type_urls(app, url, missing, tmp)
+            app._absorb_pasted_paths()
+            self._settle(app)
+            self.assertEqual(app._url_text.get("1.0", "end").split("\n")[:3], [url, missing, tmp])
+            note = app._lbl_url_note
+            self.assertTrue(note.winfo_ismapped())
+            self.assertIn(f"Not found, skipped: {missing}", note.cget("text"))
+            self.assertIn(f"No video files in the folder: {tmp}", note.cget("text"))
+            self.assertIn(f"Not found, skipped: {missing}", self._log_text(app))
+            self.assertEqual(app._get_urls(), [url])          # never sent to yt-dlp
+            # Correcting a line removes its reason, and only its own.
+            self._type_urls(app, url, tmp)
+            app._refresh_url_note()
+            self.assertNotIn("Not found", note.cget("text"))
+            self.assertIn("No video files", note.cget("text"))
+            self._type_urls(app, url)
+            app._refresh_url_note()
+            self._settle(app)
+            self.assertFalse(note.winfo_ismapped())
+
+    def test_rejected_paths_are_logged_again_after_the_job_clears_the_log(self):
+        with tempfile.TemporaryDirectory() as tmp, \
+                built_app({"ui_theme": "graphite", "ui_lang": "en"}) as (gui, app, _), \
+                mock.patch.object(gui.threading, "Thread"):
+            missing = os.path.join(tmp, "typo.mp4")
+            self._type_urls(app, "https://youtu.be/x", missing)
+            app._start_download()
+            self.assertTrue(app._running)
+            self.assertIn(f"Not found, skipped: {missing}", self._log_text(app))
+            app._running = False
+
+    def test_typed_paths_start_the_normal_translation_from_both_buttons(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            clip = os.path.join(tmp, "clip.mp4")
+            with open(clip, "wb") as fh:
+                fh.write(b"v")
+            for method in ("_start", "_start_download"):
+                with self.subTest(method=method), \
+                        built_app({"ui_theme": "graphite", "ui_lang": "en"}) as (gui, app, _), \
+                        mock.patch.object(gui.messagebox, "showerror") as error, \
+                        mock.patch.object(app, "_sync_player_playlist"), \
+                        mock.patch.object(app, "_run_batch") as run:
+                    self._type_urls(app, clip)
+                    getattr(app, method)()
+                    error.assert_not_called()
+                    run.assert_called_once_with([clip])
+
+    def test_download_with_nothing_usable_still_asks_for_a_url(self):
+        with built_app({"ui_theme": "graphite", "ui_lang": "en"}) as (gui, app, _), \
+                mock.patch.object(gui.messagebox, "showerror") as error, \
+                mock.patch.object(app, "_run_batch") as run:
+            app._start_download()
+            self.assertEqual(error.call_args.args[1], gui.UI_STRINGS["en"]["msg_no_url"])
+            run.assert_not_called()
+
+    def test_tab_order_of_the_job_buttons(self):
+        with built_app({"ui_theme": "graphite", "ui_lang": "en"}) as (gui, app, _):
+            self._show(app)
+            app._set_stop_enabled(True)              # a disabled key takes no focus
+            self._settle(app)
+            self.assertIs(app._btn.tk_focusNext(), app._btn_stop)
+            self.assertIs(app._url_text.tk_focusNext(), app._btn_download)
+            self.assertIs(app._btn_download.tk_focusNext(), app._btn_stop_url)
+
+    def test_the_longest_url_placeholders_fit_the_field(self):
+        for scale in ("normal", "xlarge"):
+            with built_app({"ui_theme": "graphite", "ui_lang": "en",
+                            "ui_scale": scale}) as (gui, app, _):
+                self._show(app)
+                field = app._url_text
+                line_height = tkfont.Font(root=app, font=field.cget("font")).metrics("linespace")
+                for lang in ("de", "fr", "hu", "ro", "sv", "uk"):
+                    with self.subTest(scale=scale, lang=lang):
+                        app._ui_lang.set(lang)
+                        app._apply_lang()
+                        self._settle(app)
+                        last = field.dlineinfo("end-2c")     # None when out of sight
+                        self.assertIsNotNone(last)
+                        self.assertGreaterEqual(last[3], line_height)    # not cut in half
 
     def test_closing_is_logged(self):
         with built_app({"ui_theme": "graphite", "ui_lang": "en"}) as (gui, app, _):

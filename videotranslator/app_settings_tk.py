@@ -382,6 +382,7 @@ class SettingsMixin:
             self._url_text.delete("1.0", "end")
             self._url_text.insert("1.0", self._s("url_placeholder"))
             self._url_text.configure(fg=_g.FG2)
+        self._refresh_url_note()
         self._btn_add.configure(text=self._s("btn_add"))
         self._btn_remove.configure(text=self._s("btn_remove"))
         self._btn_clear.configure(text=self._s("btn_clear"))

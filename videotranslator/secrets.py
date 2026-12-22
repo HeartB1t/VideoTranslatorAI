@@ -24,6 +24,9 @@ class KeyringLike(Protocol):
     def set_password(self, service_name: str, username: str, password: str) -> None:
         ...
 
+    def delete_password(self, service_name: str, username: str) -> None:
+        ...
+
 
 def load_secret_token(
     *,
@@ -93,6 +96,33 @@ def save_secret_token(
 
     merge_json_config(config_path, {config_key: token})
     return False
+
+
+def delete_secret_token(
+    *,
+    keyring_backend: KeyringLike | None,
+    config_path: Path,
+    service_name: str = KEYRING_SERVICE,
+    username: str = HF_TOKEN_USERNAME,
+    config_key: str = "hf_token",
+) -> bool:
+    """Remove a token from keyring and JSON config. Return False if a copy may remain."""
+    removed = True
+    if keyring_backend is not None:
+        try:
+            if keyring_backend.get_password(service_name, username):
+                keyring_backend.delete_password(service_name, username)
+        except Exception as exc:
+            # The keyring module without a usable backend never stored anything.
+            removed = type(exc).__name__ == "NoKeyringError"
+    try:
+        cfg = load_json_config(config_path)
+        if config_key in cfg:
+            cfg.pop(config_key, None)
+            write_json_config(config_path, cfg)
+    except OSError:
+        removed = False
+    return removed
 
 
 def import_keyring_backend() -> Any | None:

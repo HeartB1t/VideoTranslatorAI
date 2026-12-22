@@ -814,7 +814,9 @@ from videotranslator.subprocess_utils import ActiveSubprocessRegistry  # noqa: E
 from videotranslator import job_cancel as _job_cancel  # noqa: E402
 from videotranslator.pasted_paths import (  # noqa: E402
     VIDEO_EXTENSIONS as _VIDEO_EXTENSIONS,
+    looks_like_path as _looks_like_path,
     parse_pasted_inputs as _parse_pasted_inputs,
+    paths_named_in as _paths_named_in,
 )
 
 _active_subprocesses = ActiveSubprocessRegistry()
@@ -1068,6 +1070,7 @@ KEYRING_USERNAME = "hf_token"
 _KEYRING_MIGRATED = False
 
 from videotranslator.secrets import (  # noqa: E402
+    delete_secret_token as _delete_secret_token,
     import_keyring_backend as _import_keyring_backend,
     load_secret_token as _load_secret_token,
     save_secret_token as _save_secret_token,
@@ -1140,19 +1143,25 @@ def save_hf_token(token: str) -> str:
     """Persist the HF token. Returns 'keyring', 'plaintext' or 'session'.
 
     On Windows without a keyring the token is NOT written in cleartext: it is
-    kept in memory for the session only (status 'session').
+    kept in memory for the session only (status 'session'). The same when the
+    config cannot be written (disk full, read-only). An empty token stores
+    nothing: ``delete_hf_token`` removes the stored one.
     """
     token = (token or "").strip()
     if not token:
         return "keyring"
-    stored_in_keyring = _save_secret_token(
-        token,
-        keyring_backend=_keyring_available(),
-        config_path=CONFIG_PATH,
-        service_name=KEYRING_SERVICE,
-        username=KEYRING_USERNAME,
-        allow_plaintext=_ALLOW_PLAINTEXT_SECRETS,
-    )
+    try:
+        stored_in_keyring = _save_secret_token(
+            token,
+            keyring_backend=_keyring_available(),
+            config_path=CONFIG_PATH,
+            service_name=KEYRING_SERVICE,
+            username=KEYRING_USERNAME,
+            allow_plaintext=_ALLOW_PLAINTEXT_SECRETS,
+        )
+    except OSError as exc:
+        print(f"     ! could not store the HF token: {exc}", flush=True)
+        return "session"
     if stored_in_keyring:
         return "keyring"
     if _ALLOW_PLAINTEXT_SECRETS:
@@ -1160,6 +1169,16 @@ def save_hf_token(token: str) -> str:
               f"storing HF token in plaintext at {CONFIG_PATH}", flush=True)
         return "plaintext"
     return "session"
+
+
+def delete_hf_token() -> bool:
+    """Remove the stored HF token (keyring and config); False if a copy stays."""
+    return _delete_secret_token(
+        keyring_backend=_keyring_available(),
+        config_path=CONFIG_PATH,
+        service_name=KEYRING_SERVICE,
+        username=KEYRING_USERNAME,
+    )
 
 
 from videotranslator.diarization import assign_speakers, diarize_audio  # noqa: E402,F401

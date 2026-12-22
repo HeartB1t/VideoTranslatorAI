@@ -5,6 +5,8 @@ calls its callback at once, so these tests need no display, no Tk event
 loop and no ML stack.
 """
 
+import contextlib
+import io
 import os
 import types
 import unittest
@@ -52,6 +54,8 @@ def _fake_app():
         _on_done=mock.Mock(),
         _on_job_outputs=mock.Mock(),
         _open_editor=mock.Mock(),
+        _url_rejected=[],
+        _log_url_rejected=mock.Mock(),
         _cleanup_editor_tempfile=mock.Mock(),
         _job_started=mock.Mock(),
         _set_stop_enabled=mock.Mock(),
@@ -438,8 +442,45 @@ class HfTokenPersistTests(unittest.TestCase):
 
     def test_empty_field_saves_nothing(self):
         app = self._app("   ")
-        self._persist(app).assert_not_called()
+        with mock.patch.object(legacy, "delete_hf_token") as delete:
+            self._persist(app).assert_not_called()
+        delete.assert_not_called()                   # nothing was stored
         app._log_line.assert_not_called()
+
+    def test_an_emptied_field_removes_the_stored_token_and_says_so(self):
+        for removed, key, left in ((True, "msg_hf_token_removed", ""),
+                                   (False, "msg_hf_token_not_removed", self.TOKEN)):
+            with self.subTest(removed=removed):
+                app = self._app("", saved=self.TOKEN)
+                with mock.patch.object(legacy, "delete_hf_token", return_value=removed) as delete:
+                    self._persist(app).assert_not_called()
+                delete.assert_called_once_with()
+                app._lbl_hf_saved.configure.assert_called_with(
+                    text=legacy.UI_STRINGS["en"][key])
+                self.assertEqual(app._hf_token_saved, left)      # a failure is tried again
+
+    def test_leaving_the_whole_window_saves_and_removes_nothing(self):
+        event = types.SimpleNamespace(type=legacy.tk.EventType.FocusOut)
+        for value, in_app, expected in ((self.TOKEN, False, 0), (self.TOKEN, True, 1)):
+            with self.subTest(in_app=in_app):
+                app = self._app(value)
+                app.focus_get = lambda found=in_app: mock.Mock() if found else None
+                app._window_lost_focus = lambda a=app: legacy.App._window_lost_focus(a)
+                with mock.patch.object(legacy, "save_hf_token", return_value="keyring") as save:
+                    legacy.App._persist_hf_token(app, event)
+                self.assertEqual(save.call_count, expected)
+
+    def test_a_config_that_cannot_be_written_keeps_the_token_for_the_session(self):
+        app = self._app(self.TOKEN)
+        with mock.patch.object(legacy, "_save_secret_token",
+                               side_effect=OSError(28, "No space left on device")), \
+                mock.patch.object(legacy, "_keyring_available", return_value=None), \
+                contextlib.redirect_stdout(io.StringIO()) as out:
+            legacy.App._persist_hf_token(app)
+            legacy.App._persist_hf_token(app)        # not repeated at every focus loss
+        app._log_line.assert_called_once_with(
+            "app", legacy.UI_STRINGS["en"]["msg_secret_session_only"], level="warn")
+        self.assertNotIn(self.TOKEN, out.getvalue())
 
     def test_unchanged_token_is_not_saved_again(self):
         app = self._app(self.TOKEN, saved=self.TOKEN)
@@ -466,13 +507,15 @@ class PastedPathsInUrlFieldTests(unittest.TestCase):
                 _url_placeholder_active=False, _destroying=False, _url_text=field,
                 _batch_files=[], _batch_listbox=mock.Mock(),
                 _log_line=mock.Mock(), _log_event=mock.Mock(),
-                _sync_player_playlist=mock.Mock(),
+                _sync_player_playlist=mock.Mock(), _url_rejected=[],
+                _refresh_url_note=mock.Mock(),
                 _s=lambda key: legacy.UI_STRINGS["en"][key],
             )
+            app._log_url_rejected = lambda items: legacy.App._log_url_rejected(app, items)
             legacy.App._absorb_pasted_paths(app)
         self.assertEqual(app._batch_files, [clip])
         app._batch_listbox.insert.assert_called_once_with("end", "clip one.mp4")
-        field.insert.assert_called_once_with("1.0", "https://youtu.be/x")
+        field.insert.assert_called_once_with("1.0", f"https://youtu.be/x\n{missing}")
         lines = [c.args[1] for c in app._log_line.call_args_list]
         self.assertIn(f"Not found, skipped: {missing}", lines)
         self.assertIn("Added 1 file(s) from the pasted paths.", lines)
@@ -482,7 +525,9 @@ class PastedPathsInUrlFieldTests(unittest.TestCase):
         field = mock.Mock()
         field.get.return_value = "https://youtu.be/x\n"
         app = types.SimpleNamespace(_url_placeholder_active=False, _destroying=False,
-                                    _url_text=field)
+                                    _url_text=field, _url_rejected=[],
+                                    _log_url_rejected=mock.Mock(),
+                                    _refresh_url_note=mock.Mock())
         legacy.App._absorb_pasted_paths(app)
         field.delete.assert_not_called()
 

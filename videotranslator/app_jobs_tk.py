@@ -42,14 +42,20 @@ class JobsMixin:
     def _absorb_pasted_paths(self) -> None:
         """Move the path lines of the URL field to the input list.
 
-        Files are added, a folder adds its videos, a path that does not exist
-        is reported in the log one line at a time; URLs and any other text
-        stay in the field for "Download and Translate".
+        Files are added, a folder adds its videos. A path that does not exist
+        and a folder without videos stay in the field to be corrected, with
+        the reason under it and in the log; URLs and any other text stay for
+        "Download and Translate".
         """
         if self._url_placeholder_active or self._destroying:
             return
         parsed = _g._parse_pasted_inputs(self._url_text.get("1.0", "end"))
-        if not parsed.has_paths:
+        rejected = ([("log_paste_missing", path) for path in parsed.missing]
+                    + [("log_paste_no_videos", path) for path in parsed.empty_dirs])
+        self._log_url_rejected([r for r in rejected if r not in self._url_rejected])
+        self._url_rejected = rejected
+        self._refresh_url_note()
+        if not parsed.files:
             return
         added = 0
         for path in parsed.files:
@@ -59,25 +65,42 @@ class JobsMixin:
                 self._batch_files.append(path)
                 self._batch_listbox.insert("end", _g.Path(path).name)
                 added += 1
-        for path in parsed.missing:
-            self._log_line("app", self._s("log_paste_missing").format(path=path), level="warn")
-        for path in parsed.empty_dirs:
-            self._log_line("app", self._s("log_paste_no_videos").format(path=path),
-                           level="warn")
         if added:
             self._log_line("app", self._s("log_paste_added").format(n=added))
             self._sync_player_playlist()
         self._url_text.delete("1.0", "end")
-        if parsed.remaining:
-            self._url_text.insert("1.0", "\n".join(parsed.remaining))
+        if parsed.field_lines:
+            self._url_text.insert("1.0", "\n".join(parsed.field_lines))
+
+    def _log_url_rejected(self, rejected) -> None:
+        for key, path in rejected:
+            self._log_line("app", self._s(key).format(path=path), level="warn")
+
+    def _refresh_url_note(self, _event=None) -> None:
+        """Say under the URL field why the paths still in it were not added
+        (the log panel is hidden by default)."""
+        if self._url_rejected:
+            named = (set() if self._url_placeholder_active
+                     else _g._paths_named_in(self._url_text.get("1.0", "end")))
+            self._url_rejected = [r for r in self._url_rejected if r[1] in named]
+        lines = ["[!] " + self._s(key).format(path=path) for key, path in self._url_rejected]
+        if len(lines) > 3:
+            lines[3:] = [f"[!] +{len(lines) - 3}"]
+        self._lbl_url_note.configure(text="\n".join(lines))
+        if lines:
+            self._lbl_url_note.pack(anchor="w", pady=(2, 0), after=self._url_row)
+        else:
+            self._lbl_url_note.pack_forget()
 
     def _get_urls(self) -> list[str]:
+        """The lines for yt-dlp: never a local path left in the field."""
         if self._url_placeholder_active:
             return []
         raw = self._url_text.get("1.0", "end").strip()
         if not raw:
             return []
-        return [u.strip() for u in raw.splitlines() if u.strip()]
+        return [u.strip() for u in raw.splitlines()
+                if u.strip() and not _g._looks_like_path(u)]
 
     def _start_download(self):
         if self._running or self._ollama_setup_in_flight or self._player_release_pending:
@@ -86,6 +109,9 @@ class JobsMixin:
             return
         self._absorb_pasted_paths()      # typed paths too, not only pasted ones
         urls = self._get_urls()
+        if not urls and self._batch_files:
+            self._start()                # only local files: the normal translation
+            return
         if not urls:
             _g.messagebox.showerror(self._s("msg_error_t"), self._s("msg_no_url"))
             return
@@ -169,6 +195,7 @@ class JobsMixin:
         self._log.configure(state="normal")
         self._log.delete("1.0", "end")
         self._log.configure(state="disabled")
+        self._log_url_rejected(self._url_rejected)      # cleared with the panel
         p = self._snapshot_params()
 
         # Subtitle editor is only supported for a single URL (2-phase pipeline
@@ -406,6 +433,7 @@ class JobsMixin:
         self._log.configure(state="normal")
         self._log.delete("1.0", "end")
         self._log.configure(state="disabled")
+        self._log_url_rejected(self._url_rejected)      # cleared with the panel
 
         def run():
             _g._thread_local.redirect = _g._TkStreamRedirect(self, self._log_write)
@@ -459,6 +487,7 @@ class JobsMixin:
             return
         if self._block_if_live_active():
             return
+        self._absorb_pasted_paths()      # paths typed in the URL field
         if not self._batch_files:
             _g.messagebox.showerror(self._s("msg_error_t"), self._s("msg_no_video"))
             return
@@ -530,21 +559,32 @@ class JobsMixin:
 
         poll()
 
-    def _persist_hf_token(self, _event=None) -> None:
-        """Save the HF token when its field loses the focus or on Enter.
+    def _persist_hf_token(self, event=None) -> None:
+        """Save the HF token when its field loses the focus or on Enter; an
+        emptied field removes the stored one.
 
         Same storage as at job start (``save_hf_token``: keyring, plaintext
         opt-in, or this session only). The confirmation never shows the token.
         """
+        if (event is not None and event.type == _g.tk.EventType.FocusOut
+                and self._window_lost_focus()):
+            return                       # another window: the user may not be done
         token = self._hf_token_var.get().strip()
-        if not token or token == getattr(self, "_hf_token_saved", None):
+        if token == (getattr(self, "_hf_token_saved", None) or ""):
             return
-        mode = _g.save_hf_token(token)
-        self._hf_token_saved = token
-        if mode == "session":
-            text, level = self._s("msg_secret_session_only"), "warn"
+        if not token:
+            if _g.delete_hf_token():
+                self._hf_token_saved = ""
+                text, level = self._s("msg_hf_token_removed"), "info"
+            else:
+                text, level = self._s("msg_hf_token_not_removed"), "warn"
         else:
-            text, level = self._s("msg_hf_token_saved"), "info"
+            mode = _g.save_hf_token(token)
+            self._hf_token_saved = token
+            if mode == "session":
+                text, level = self._s("msg_secret_session_only"), "warn"
+            else:
+                text, level = self._s("msg_hf_token_saved"), "info"
         self._log_line("app", text, level=level)
         label = getattr(self, "_lbl_hf_saved", None)
         if label is not None:
@@ -553,6 +593,13 @@ class JobsMixin:
                 if getattr(self, "_hf_saved_after", None) is not None:
                     self.after_cancel(self._hf_saved_after)
                 self._hf_saved_after = self.after(4000, self._clear_hf_saved_label)
+
+    def _window_lost_focus(self) -> bool:
+        """True when no widget of the app has the focus any more."""
+        try:
+            return self.focus_get() is None
+        except KeyError:
+            return False                 # the drop-down list of a combobox
 
     def _clear_hf_saved_label(self) -> None:
         self._hf_saved_after = None
@@ -585,8 +632,10 @@ class JobsMixin:
         ollama_slot_aware = bool(self._ollama_slot_aware.get())
         ollama_thinking = bool(self._ollama_thinking.get())
         # Persist HF token for next launch
-        if hf_token and use_diarization and _g.save_hf_token(hf_token) == "session":
-            self._log_line("app", self._s("msg_secret_session_only"), level="warn")
+        if hf_token and use_diarization:
+            if _g.save_hf_token(hf_token) == "session":
+                self._log_line("app", self._s("msg_secret_session_only"), level="warn")
+            self._hf_token_saved = hf_token      # emptying the field removes it
         # Persist Ollama prefs (model/url/slot_aware/thinking) when the user
         # has selected this engine - so the fields are pre-filled on next launch.
         if self._use_voicebox.get():
@@ -840,6 +889,7 @@ class JobsMixin:
         self._log.configure(state="normal")
         self._log.delete("1.0", "end")
         self._log.configure(state="disabled")
+        self._log_url_rejected(self._url_rejected)      # cleared with the panel
         p = self._snapshot_params()
 
         def run_all():

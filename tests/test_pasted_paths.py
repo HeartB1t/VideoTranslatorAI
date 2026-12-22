@@ -11,6 +11,7 @@ from videotranslator.pasted_paths import (
     clean_path_line,
     looks_like_path,
     parse_pasted_inputs,
+    paths_named_in,
 )
 
 
@@ -24,7 +25,8 @@ class LooksLikePathTests(unittest.TestCase):
     def test_posix_windows_unc_home_and_file_uri_are_paths(self):
         for line in ("/home/me/v.mp4", "~/Videos/v.mp4", "C:\\Users\\me\\v.mp4",
                      "d:/clips/v.mkv", "\\\\server\\share\\v.mp4",
-                     "file:///home/me/v.mp4", "./clip.mp4", "..\\clip.mp4"):
+                     "file:///home/me/v.mp4", "file:/home/me/v.mp4", "file://[bad",
+                     "\u202aC:\\Users\\me\\v.mp4", "./clip.mp4", "..\\clip.mp4"):
             with self.subTest(line=line):
                 self.assertTrue(looks_like_path(line))
 
@@ -48,6 +50,20 @@ class CleanPathLineTests(unittest.TestCase):
         self.assertEqual(clean_path_line("file:///home/me/a%20b.mp4"), "/home/me/a b.mp4")
         self.assertEqual(clean_path_line("file:///C:/Users/me/a%20b.mp4"), "C:/Users/me/a b.mp4")
         self.assertEqual(clean_path_line("file://nas/share/clip.mp4"), "//nas/share/clip.mp4")
+        self.assertEqual(clean_path_line("file://localhost/home/me/a.mp4"), "/home/me/a.mp4")
+        self.assertEqual(clean_path_line("file:/home/me/a%20b.mp4"), "/home/me/a b.mp4")
+        self.assertEqual(clean_path_line("file:/C:/Users/a.mp4"), "C:/Users/a.mp4")
+        self.assertEqual(clean_path_line("file://C:/Users/a%20b.mp4"), "C:/Users/a b.mp4")
+
+    def test_invisible_marks_around_a_path_are_removed(self):
+        # The Security tab of the Windows file properties starts with U+202A.
+        for line in ("\u202aC:\\Users\\Me\\a.mp4", "\ufeffC:\\Users\\Me\\a.mp4\u200e",
+                     '\u202a"C:\\Users\\Me\\a.mp4"\u202c'):
+            with self.subTest(line=ascii(line)):
+                self.assertEqual(clean_path_line(line), "C:\\Users\\Me\\a.mp4")
+
+    def test_a_malformed_file_uri_does_not_raise(self):
+        self.assertEqual(clean_path_line("file://[bad"), "//[bad")
 
 
 class ParsePastedInputsTests(unittest.TestCase):
@@ -85,6 +101,12 @@ class ParsePastedInputsTests(unittest.TestCase):
         self.assertEqual(parsed.missing, (missing,))
         self.assertEqual(parsed.empty_dirs, (str(self.empty),))
         self.assertEqual(parsed.remaining, ("https://youtu.be/abc", "https://example.com/video"))
+        # Only the added files leave the field; the lines keep their order.
+        self.assertEqual(parsed.field_lines, (
+            "https://youtu.be/abc", missing, str(self.empty) + os.sep,
+            "https://example.com/video"))
+        self.assertEqual(paths_named_in("\n".join(parsed.field_lines)),
+                         {missing, str(self.empty)})
 
     def test_only_urls_change_nothing(self):
         parsed = parse_pasted_inputs("https://youtu.be/a\r\nhttps://youtu.be/b\r\n")
@@ -110,6 +132,7 @@ class ParsePastedInputsTests(unittest.TestCase):
         parsed = parse_pasted_inputs(str(self.folder),
                                      listdir=mock.Mock(side_effect=PermissionError("denied")))
         self.assertEqual(parsed.missing, (str(self.folder),))
+        self.assertEqual(parsed.field_lines, (str(self.folder),))
 
     def test_same_extensions_as_the_add_dialog(self):
         self.assertEqual(VIDEO_EXTENSIONS, (".mp4", ".mkv", ".webm", ".avi", ".mov"))

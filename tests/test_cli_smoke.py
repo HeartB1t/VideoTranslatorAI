@@ -300,6 +300,26 @@ class CliSmokeTests(unittest.TestCase):
         self.assertEqual(out.strip().splitlines()[-1],
                          f"[!] 2 of 3 inputs failed: {gone}, missing clip.mp4")
 
+    def test_a_corrupt_local_file_does_not_stop_the_batch(self):
+        # ffmpeg failures are plain RuntimeErrors: they ended the whole batch.
+        with tempfile.TemporaryDirectory() as tmp:
+            videos = [str(Path(tmp) / name) for name in ("bad.mp4", "worse.mp4")]
+            for video in videos:
+                Path(video).write_bytes(b"")
+            for error in (RuntimeError("Invalid data found"), OSError("disk full")):
+                with self.subTest(error=error):
+                    calls, _folders, code, out = self._run_translate(
+                        ["--batch", *videos], translate_error=error)
+                    self.assertEqual(len(calls), 2)
+                    self.assertEqual(code, 1)
+                    self.assertIn(f"Translation failed for {videos[0]}: "
+                                  f"{type(error).__name__}: {error}", out)
+                    self.assertEqual(out.strip().splitlines()[-1],
+                                     "[!] 2 of 2 inputs failed: bad.mp4, worse.mp4")
+            # A single input still raises, with its traceback.
+            with self.assertRaisesRegex(RuntimeError, "Invalid data"):
+                self._run_translate([videos[0]], translate_error=RuntimeError("Invalid data"))
+
     def test_a_batch_without_failures_prints_no_summary(self):
         _calls, _folders, code, out = self._run_translate(
             ["--batch", "https://youtu.be/a", "https://youtu.be/b"])
