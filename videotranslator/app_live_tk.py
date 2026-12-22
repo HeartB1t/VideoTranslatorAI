@@ -149,10 +149,11 @@ class LiveMixin:
         # The launch is the terminal step of a start: clear the resolving flag so
         # the bar reflects the session (or, on failure below, re-enables Start).
         self._live_resolving = False
+        from videotranslator.input_source import audio_address
         raw = self._live_bar.current_settings()
         tgt = self._lang_tgt.get()
         values = {
-            "source": source, "source_kind": source_kind,
+            "source": audio_address(source), "source_kind": source_kind,
             "start_at": max(0.0, self._player_controller.state.position - 0.5),
             "lang_source": self._lang_src.get(),
             "lang_target": tgt,

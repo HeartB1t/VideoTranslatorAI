@@ -215,10 +215,10 @@ def extract_music(
             out_path = f"{base} (extracted){ext}"
 
         if instrumental:
-            # Demucs loads through torchaudio, whose soundfile backend cannot
-            # open video or web containers (mp4, mkv, webm, m4a), and htdemucs
-            # is a 2-channel 44.1 kHz model: decode to that PCM WAV first, as
-            # the translation pipeline does before separate_audio.
+            # The Demucs input is read with soundfile, which cannot open video
+            # or web containers (mp4, mkv, webm, m4a), and htdemucs is a
+            # 2-channel 44.1 kHz model: decode to that PCM WAV first, as the
+            # translation pipeline does before separate_audio.
             decoded_wav = os.path.join(tmp, "decoded.wav")
             ffmpeg_runner(build_extract_audio_cmd(media_path, decoded_wav),
                           "decode audio")

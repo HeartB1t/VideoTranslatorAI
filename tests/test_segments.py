@@ -1,6 +1,12 @@
 import unittest
 
-from videotranslator.segments import merge_short_segments, split_on_punctuation
+from videotranslator.segments import (
+    join_sentences,
+    merge_short_segments,
+    split_on_punctuation,
+    split_sentences,
+    translation_units,
+)
 
 
 class SegmentTests(unittest.TestCase):
@@ -42,6 +48,87 @@ class SegmentTests(unittest.TestCase):
 
         self.assertEqual(len(out), 1)
         self.assertEqual(out[0]["text"], "I used to work for fun.")
+
+
+class SplitSentencesTests(unittest.TestCase):
+    def _check(self, lang, *expected, sep=" "):
+        self.assertEqual(split_sentences(sep.join(expected), lang), list(expected))
+
+    def test_splits_sentences(self):
+        self._check("en", "We build the Gateway.", "It's a module, and we want landers")
+        self._check("en", "that go to the Moon.", "So we go to Mars.")
+        self._check("en", "It isn't.", "Really?!", '"Stop!"', "Tom left...", "So did I.", "20 of us.")
+        self._check("es", "Hola.", "\u00bfQu\u00e9 tal?", "\u00a1Bien!")
+        self._check("de", "\u201eWas?\u201c", "\u201eDas.\u201c", "Gut.")
+        self._check("ru", "\u041e\u043d \u0432\u044b\u0448\u0435, \u0447\u0435\u043c \u044f.", "\u0414\u0430.")
+
+    def test_doubtful_dots_do_not_split(self):
+        for lang, text in (
+            ("en", "Dr. Smith met J. K. Rowling at 3.5 p.m. Tuesday."),
+            ("en", "The U.S. Army came on Jan. 3 with No. 5."),
+            ("en", "Go to www.example.com/a.b now, version 3.14 works."),
+            ("en", "It was about to. talk about it."),
+            ("en", "1. First we go"),
+            ("en", "First; Second"),
+            ("de", "Am 3. Oktober kam Dr. Meier, z.B. Hans."),
+            ("de", "Die Stadt wurde 753 v. Chr. gegr\u00fcndet."),
+            ("de", "Viele Tiere, z. B. Hunde, kosten 3 Mio. Euro."),
+            ("es", "El presidente de EE. UU. vino en 44 a. C. a Roma."),
+            ("fr", "C\u00e9sar est mort en 44 av. J.-C. \u00e0 Rome."),
+            ("sv", "Det var 44 f. Kr. i Rom."),
+            ("en", "Adm. Nimitz met Maj. Smith and Cmdr. Jones."),
+            ("it", "Il rag. Fantozzi e l'on. Bianchi."),
+            ("it", "Il sig. Rossi e l'avv. Bianchi, a pag. 12."),
+            ("es", "El Sr. Garc\u00eda y la Sra. L\u00f3pez."),
+            ("ar", "\u062f. \u0623\u062d\u0645\u062f \u0647\u0646\u0627."),
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(split_sentences(text, lang), [text])
+
+    def test_ordinary_words_that_look_like_abbreviations_split(self):
+        self._check("en", "No.", "I can't do one more rep.", "Then we rest.")
+        self._check("sv", "Han skar sig.", "Hon kom.")
+        self._check("sv", "Vad ska vi vara i.", "Hon kom.")
+        self._check("fr", "Il y en a.", "Oui, bien s\u00fbr.")
+        self._check("en", "I was born in 1990.", "Then we moved.")
+
+    def test_scripts_without_spaces_or_case(self):
+        self._check("ja", "\u306f\u3044\u3002", "\u672c\u5f53?", "\u884c\u304f\uff01", "\u3088\u3057", sep="")
+        self._check("zh-CN", "\u4f60\u597d\u3002", "\u4f60\u5728\u54ea\uff1f", sep="")
+        self._check("ko", "\ub124.", "\uc54c\uaca0\uc2b5\ub2c8\ub2e4.")
+        self._check("hi", "\u092f\u0939 \u0920\u0940\u0915 \u0939\u0948\u0964", "\u0935\u0939 \u0917\u092f\u093e\u0964")
+        self._check("ar", "\u0647\u0644 \u0623\u0646\u062a \u0647\u0646\u0627\u061f", "\u0646\u0639\u0645.")
+        self._check("el", "\u03a4\u03b9 \u03ba\u03ac\u03bd\u03b5\u03b9\u03c2;", "\u039a\u03b1\u03bb\u03ac.")
+
+    def test_japanese_quotation_stays_whole(self):
+        text = "\u300c\u884c\u304f\u3002\u5f85\u3063\u3066\u3002\u300d\u3068\u8a00\u3063\u305f\u3002"
+        self.assertEqual(split_sentences(text, "ja"), [text])
+
+    def test_very_short_sentences_are_translated_with_a_neighbour(self):
+        for lang, text, units in (
+            ("en", "Hmm. The rocket is ready.", ["Hmm. The rocket is ready."]),
+            ("en", "No. No. No. Don't touch that. We go now.",
+             ["No. No. No. Don't touch that.", "We go now."]),
+            ("en", "We go to Mars. Oh yes!", ["We go to Mars. Oh yes!"]),
+            ("en", "Wow. Cool.", ["Wow. Cool."]),
+            ("en", "It is a module. We want landers.", ["It is a module.", "We want landers."]),
+            ("ja", "\u306f\u3044\u3002\u79c1\u306f\u706b\u661f\u306b\u884c\u304f\u3002",
+             ["\u306f\u3044\u3002 \u79c1\u306f\u706b\u661f\u306b\u884c\u304f\u3002"]),
+            ("en", "", []),
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(translation_units(text, lang), units)
+
+    def test_blank_and_symbol_only_text(self):
+        self.assertEqual(split_sentences("  ", "en"), [])
+        self.assertEqual(split_sentences(None, "en"), [])
+        self.assertEqual(split_sentences("...!", "en"), ["...!"])
+        self.assertEqual(split_sentences("How many? 20.", "en"), ["How many? 20."])
+
+    def test_join_depends_on_the_target_language(self):
+        self.assertEqual(join_sentences(["Ciao. ", "", " S\u00ec."], "it"), "Ciao. S\u00ec.")
+        self.assertEqual(join_sentences(["A\u3002", "B\u3002"], "zh-CN"), "A\u3002B\u3002")
+        self.assertEqual(join_sentences(["A.", "B."], "ko"), "A. B.")
 
 
 if __name__ == "__main__":

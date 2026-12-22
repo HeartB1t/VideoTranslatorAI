@@ -1959,6 +1959,29 @@ class LiveSessionDubTests(unittest.TestCase):
             self.assertIsNone(sess.status().warning_key)
 
 
+class JoinReportTests(unittest.TestCase):
+    def test_a_slow_model_load_does_not_blame_the_voice_worker(self):
+        # A translation model still loading uses up the whole join timeout; the
+        # voice worker, idle, must have been told to stop before that.
+        with tempfile.TemporaryDirectory() as tmp:
+            synth = EdgeClipSynth("it-IT-X", tmp, breaker=CircuitBreaker(),
+                                  communicate_factory=lambda *a, **k: None)
+            sess, *_rest = _dub_session(tmp, synth=synth)
+            logs, loaded = [], threading.Event()
+            sess._log = logs.append
+            sess._start_dub()
+            slow = threading.Thread(target=loaded.wait, args=(10,), name="live-mt", daemon=True)
+            slow.start()
+            sess._threads.append(slow)
+            try:
+                sess.request_stop()
+                self.assertFalse(sess.join(1.0))
+                self.assertEqual(logs, ["live: threads still alive after join: live-mt"])
+            finally:
+                loaded.set()
+            self.assertTrue(sess.join(3.0))
+
+
 class LeadCalibrationTests(unittest.TestCase):
     """The voice lead is learned from the first clips' real start delay."""
 

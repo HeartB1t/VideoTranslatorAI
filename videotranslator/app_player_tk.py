@@ -271,7 +271,8 @@ class PlayerMixin:
         item = self._player_controller.state.item
         if item is None or getattr(item, "kind", None) == "live":
             return None
-        return item.path
+        from videotranslator.input_source import audio_address
+        return audio_address(item.path)         # a link's joined streams: only mpv opens them
 
     def _refresh_live_bar_enabled(self) -> None:
         """Keep Start clickable while idle so a press always gets a response.

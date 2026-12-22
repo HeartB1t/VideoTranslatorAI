@@ -580,5 +580,89 @@ class GoogleBlockedMarianFallbackTests(unittest.TestCase):
         self.assertEqual(len(calls), 1)     # tried once (the marian branch), not again
 
 
+class _Batch(dict):
+    def to(self, _device):
+        return self
+
+
+class _LossyTokenizer:
+    """Encodes a text as itself; decoding an empty output gives ""."""
+
+    calls: list = []
+
+    @classmethod
+    def from_pretrained(cls, _name):
+        cls.calls = []
+        return cls()
+
+    def __call__(self, texts, **_kwargs):
+        self.calls.append(list(texts))
+        return _Batch(input_ids=list(texts))
+
+    def decode(self, output, **_kwargs):
+        return output
+
+
+class _LossyModel:
+    """Like the OPUS-MT models: keeps only the first sentence of an input."""
+
+    @classmethod
+    def from_pretrained(cls, _name):
+        return cls()
+
+    def to(self, _device):
+        return self
+
+    def generate(self, input_ids):
+        return ["" if t == "Look at that." else "it:" + t.split(". ")[0].rstrip(".") + "."
+                for t in input_ids]
+
+
+class MarianSentenceBySentenceTests(unittest.TestCase):
+    """MarianMT drops content when one input holds several sentences."""
+
+    def _run(self, segments, src="en", tgt="it"):
+        torch = types.SimpleNamespace(
+            cuda=types.SimpleNamespace(is_available=lambda: False),
+            no_grad=contextlib.nullcontext)
+        transformers = types.SimpleNamespace(
+            MarianMTModel=_LossyModel, MarianTokenizer=_LossyTokenizer)
+        with mock.patch.dict(sys.modules, {"torch": torch, "transformers": transformers}), \
+                contextlib.redirect_stdout(io.StringIO()):
+            return translation._translate_with_marian(segments, src, tgt)
+
+    def test_every_sentence_of_a_segment_is_translated(self):
+        out = self._run([{"start": 0.0, "end": 4.0,
+                          "text": "We build the Gateway. It is a module. We want landers"}])
+        self.assertEqual(out[0]["text_tgt"],
+                         "it:We build the Gateway. it:It is a module. it:We want landers.")
+
+    def test_one_output_per_segment_with_blanks_aligned_and_flags_kept(self):
+        segments = [
+            {"start": 0.0, "end": 1.0, "text": "Here is one. Here is two."},
+            {"start": 1.0, "end": 2.0, "text": "  ", "speaker": "S1"},
+            {"start": 2.0, "end": 3.0, "text": None},
+            {"start": 3.0, "end": 4.0, "text": "Here is three. Look at that. Here is four.", "speaker": "S2",
+             "_quality_flags": ["whisper_suspicious"]},
+        ]
+        out = self._run(segments)
+        self.assertEqual([e["text_tgt"] for e in out],
+                         ["it:Here is one. it:Here is two.", "", "", "it:Here is three. Look at that. it:Here is four."])
+        self.assertEqual([e["text_src"] for e in out],
+                         ["Here is one. Here is two.", "", "", "Here is three. Look at that. Here is four."])
+        self.assertEqual([e["start"] for e in out], [0.0, 1.0, 2.0, 3.0])
+        self.assertEqual([e.get("speaker") for e in out], [None, "S1", None, "S2"])
+        self.assertEqual(out[3]["_quality_flags"], ["whisper_suspicious"])
+
+    def test_sentences_of_all_segments_share_the_batches(self):
+        self._run([{"start": i, "end": i + 1, "text": "Here is one. Here is two."} for i in range(8)])
+        self.assertEqual([len(batch) for batch in _LossyTokenizer.calls], [8, 8])
+
+    def test_no_segments_or_only_blank_ones(self):
+        self.assertEqual(self._run([]), [])
+        out = self._run([{"start": 0.0, "end": 1.0, "text": ""}])
+        self.assertEqual([e["text_tgt"] for e in out], [""])
+
+
 if __name__ == "__main__":
     unittest.main()

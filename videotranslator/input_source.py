@@ -6,6 +6,9 @@ import contextlib
 import os
 import sys
 import time
+import urllib.error
+import urllib.parse
+import urllib.request
 from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any, Protocol
@@ -162,6 +165,8 @@ def _is_data_403(exc: BaseException) -> bool:
 
 def _partial_files(opts: Mapping[str, Any]) -> set[Path]:
     """The unfinished downloads yt-dlp keeps in the output folder to resume them."""
+    if "outtmpl" not in opts:           # the live resolver downloads nothing
+        return set()
     folder = Path(opts["outtmpl"]).parent
     return {path for pattern in ("*.part", "*.part-Frag*", "*.ytdl")
             for path in folder.glob(pattern)}
@@ -480,8 +485,101 @@ def _pick_stream_url(info: dict[str, Any], max_height: int) -> str | None:
 # client, whose muxed HLS formats (91-96, 300/301 via manifest.googlevideo.com)
 # answered 206 on all four videos. The PR #1 "default" list stays for downloads,
 # which use web + DASH and benefit from the bgutil WebPO token.
+# "default" (2026-12-22): without a PO token the clients above can leave only an
+# itag 18 that always answers 403; yt-dlp's own choice still serves separate
+# video and audio streams that answer 206 (see _split_stream).
 LIVE_PLAYER_CLIENTS: tuple[str, ...] = (
-    "tv", "android_vr", "web_embedded", "web", "ios", "android")
+    "tv", "android_vr", "web_embedded", "web", "ios", "android", "default")
+
+_PROBE_TIMEOUT_S = 8.0
+_HLS_MAGIC = b"#EXTM3U"
+
+
+def _is_refused(url: str) -> bool:
+    """True when the server definitely refuses ``url`` (HTTP 403 or 410).
+
+    Asks as the live decoder does (FFmpeg's identity, not yt-dlp's http_headers,
+    which neither PyAV nor mpv receive) and through the system proxies. An HLS
+    playlist can answer 200 while its segments answer 403, so it is followed
+    down to its first segment. Anything else (405, 416, a timeout) is no proof.
+    """
+    try:
+        for _hop in range(3):           # master playlist, media playlist, segment
+            request = urllib.request.Request(
+                url, headers={"User-Agent": "Lavf/61.7.100", "Range": "bytes=0-"})
+            with urllib.request.urlopen(request, timeout=_PROBE_TIMEOUT_S) as reply:
+                if reply.read(len(_HLS_MAGIC)) != _HLS_MAGIC:
+                    return False
+                lines = reply.read(65536).decode("utf-8", "replace").splitlines()
+            url = urllib.parse.urljoin(
+                url, next(line.strip() for line in lines[1:]
+                          if line.strip() and not line.startswith("#")))
+    except urllib.error.HTTPError as exc:
+        exc.close()
+        return exc.code in (403, 410)
+    except Exception:                   # noqa: BLE001 - the player will tell
+        pass
+    return False
+
+
+def _split_stream(info: dict[str, Any], max_height: int) -> tuple[str, str] | None:
+    """The best video-only and audio-only URLs, or None. H.264 first at equal
+    height (the lightest to decode), then a plain file before HLS."""
+    formats = [fmt for fmt in info.get("formats") or [] if fmt.get("url")]
+    video = [fmt for fmt in formats if fmt.get("acodec") == "none"
+             and (fmt.get("vcodec") or "none") != "none"
+             and (fmt.get("height") or 0) <= max_height]
+    # YouTube's HLS audio comes without a codec name.
+    audio = [fmt for fmt in formats if fmt.get("vcodec") == "none"
+             and fmt.get("acodec") != "none"]
+    if not video or not audio:
+        return None
+    # Reversed: yt-dlp sorts them worst to best, and max keeps the first of equals.
+    best = max(reversed(video), key=lambda fmt: (
+        fmt.get("height") or 0, str(fmt["vcodec"]).startswith("avc1"),
+        not str(fmt.get("protocol")).startswith("m3u8")))
+    # The original language before any dub; -1 is yt-dlp's "nothing to prefer".
+    sound = max(reversed(audio), key=lambda fmt: (
+        -1 if fmt.get("language_preference") is None else fmt["language_preference"]))
+    return best["url"], sound["url"]
+
+
+def _joined_for_mpv(*urls: str) -> str:
+    """One mpv address (EDL) that plays separate streams together, as mpv's own
+    ytdl hook does. The lengths are bytes."""
+    return "edl://" + ";".join(
+        f"!new_stream;!no_clip;!no_chapters;%{len(url.encode())}%{url}" for url in urls)
+
+
+def audio_address(source: str) -> str:
+    """What the live decoder opens for a player address: only mpv reads the
+    joined ones, whose last stream is the audio (see _joined_for_mpv)."""
+    if not source.startswith("edl://"):
+        return source
+    return source.rpartition("!no_chapters;%")[2].partition("%")[2]
+
+
+def _youtube_streams(info: dict[str, Any], picked: str | None, max_height: int,
+                     log_cb: Callable[[str], None] | None) -> str:
+    """The player address of the first streams YouTube really serves:
+    ``picked``, the other muxed formats, then separate video and audio."""
+    muxed = [fmt["url"] for fmt in reversed(info.get("formats") or [])
+             if fmt.get("url") and (fmt.get("height") or 0) <= max_height
+             and all((fmt.get(key) or "none") != "none" for key in ("acodec", "vcodec"))]
+    choices = [(url,) for url in dict.fromkeys(([picked] if picked else []) + muxed)]
+    split = _split_stream(info, max_height)
+    if split:
+        choices.append(split)
+    if not choices:
+        raise RuntimeError("no playable stream found for this URL")
+    for urls in choices:
+        if not any(_is_refused(url) for url in urls):
+            return urls[0] if len(urls) == 1 else _joined_for_mpv(*urls)
+        if log_cb is not None and urls is choices[0] and len(choices) > 1:
+            log_cb("[!] YouTube refused the stream of this video (HTTP 403): trying another...")
+    # Worded like yt-dlp's own refusal: _run_ytdlp retries from a new extraction.
+    raise RuntimeError("Unable to download video data: HTTP Error 403: YouTube refused "
+                       "every stream of this video")
 
 
 def resolve_stream_url(
@@ -490,13 +588,16 @@ def resolve_stream_url(
     ytdlp_cls: Callable[[dict[str, Any]], _YoutubeDLLike] | None = None,
     log_cb: Callable[[str], None] | None = None,
     max_height: int = 720,
+    sleep: Callable[[float], None] = time.sleep,
 ) -> tuple[str, str]:
     """Resolve a video URL to a direct progressive stream URL (design 4.7, P6 VOD).
 
     Returns ``(stream_url, title)``. Picks a single muxed format so the player
-    and the live decoder can both open one URL and stream progressively; a true
-    live broadcast (a growing stream) is out of scope here. ``ytdlp_cls`` is
-    injectable so tests exercise the contract without yt-dlp or the network.
+    and the live decoder can both open one URL and stream progressively; for
+    YouTube it can also be separate streams joined for mpv, whose audio the
+    decoder opens alone (``audio_address``). A true live broadcast (a growing
+    stream) is out of scope here. ``ytdlp_cls`` and ``sleep`` are injectable so
+    tests exercise the contract without yt-dlp, the network or waiting.
     """
     if ytdlp_cls is None:
         import yt_dlp
@@ -507,6 +608,7 @@ def resolve_stream_url(
 
     js_runtimes = ensure_js_runtime(log_cb=log_cb)
     opts = build_ytdlp_options(".", js_runtimes=js_runtimes, log_cb=log_cb)
+    del opts["outtmpl"]                  # nothing is downloaded: no partial files to clear
     opts["extractor_args"]["youtube"]["player_client"] = list(LIVE_PLAYER_CLIENTS)
     # Muxed HLS first (evidence 2026-11-06, bgutil running, 4 VODs: the ios
     # client's HLS formats answered 206 every time, the TVHTML5 / ANDROID_VR
@@ -516,18 +618,26 @@ def resolve_stream_url(
     opts["format"] = (
         f"best[acodec!=none][vcodec!=none][protocol^=m3u8][height<={max_height}]"
         f"/best[acodec!=none][vcodec!=none][height<={max_height}]"
-        "/best[acodec!=none][vcodec!=none]/best"
+        "/best[acodec!=none][vcodec!=none]/best/bestvideo+bestaudio"
     )
-    info = _run_ytdlp(ytdlp_cls, opts, lambda ydl: ydl.extract_info(url, download=False), log_cb)
-    if info.get("entries"):
-        entries = [e for e in info["entries"] if e]
-        if not entries:
-            raise RuntimeError("the URL resolved to an empty playlist")
-        info = entries[0]
-    stream_url = _pick_stream_url(info, max_height)
-    if not stream_url:
-        raise RuntimeError("no playable progressive stream found for this URL")
-    title = info.get("title") or url
+
+    def action(ydl: _YoutubeDLLike) -> tuple[str, str]:
+        info = ydl.extract_info(url, download=False)
+        if info.get("entries"):
+            entries = [e for e in info["entries"] if e]
+            if not entries:
+                raise RuntimeError("the URL resolved to an empty playlist")
+            info = entries[0]
+        title = info.get("title") or url
+        picked = _pick_stream_url(info, max_height)
+        # Only YouTube is asked first: it is the site that hands out dead links.
+        if str(info.get("extractor_key") or "").startswith("Youtube"):
+            return _youtube_streams(info, picked, max_height, log_cb), title
+        if not picked:
+            raise RuntimeError("no playable progressive stream found for this URL")
+        return picked, title
+
+    stream_url, title = _run_ytdlp(ytdlp_cls, opts, action, log_cb, sleep)
     if log_cb is not None:
         log_cb(f"[+] Live source resolved: {title}")
     return stream_url, title

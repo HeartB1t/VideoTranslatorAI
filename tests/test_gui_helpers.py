@@ -6,6 +6,7 @@ from unittest import mock
 from unittest.mock import Mock
 
 import video_translator_gui as gui
+from videotranslator.input_source import _joined_for_mpv
 
 
 class LiveTransportRoutingTests(unittest.TestCase):
@@ -164,6 +165,17 @@ class FinishLiveSessionTests(unittest.TestCase):
         self.assertEqual([c[0] for c in bar.method_calls],
                          ["drop_session_warning", "set_active"])
         bar.set_active.assert_called_once_with(False)
+
+
+    def test_the_end_of_a_session_is_logged_once(self):
+        app = SimpleNamespace(
+            _live_session=Mock(), _live_last_status=SimpleNamespace(voiced=7, voice_dropped=0),
+            _live_stopping=True, _live_poll_after=None, _live_bar=Mock(),
+            _refresh_live_bar_enabled=Mock(), _refresh_live_heavy_model_hint=Mock(),
+            _log_event=Mock(), _redirecting_thread_factory=Mock())
+        gui.App._finish_live_session(app)
+        gui.App._finish_live_session(app)
+        app._log_event.assert_called_once_with("log_live_end", spoken=7, lost=0)
 
 
 class HeavyModelHintRefreshTests(unittest.TestCase):
@@ -406,7 +418,7 @@ class ModelChoicesTests(unittest.TestCase):
 class LaunchLiveSessionConfigTests(unittest.TestCase):
     """What the window settings put into a live session's configuration."""
 
-    def _launch(self, config, *, el_key=""):
+    def _launch(self, config, *, el_key="", source="/v.mp4"):
         bar = Mock()
         bar.current_settings.return_value = {
             "mode": "delayed", "delay": 8.0, "engine": "marian", "dub": False,
@@ -433,8 +445,17 @@ class LaunchLiveSessionConfigTests(unittest.TestCase):
         with mock.patch.object(gui, "load_config", return_value=config), \
                 mock.patch.object(gui, "load_elevenlabs_key", return_value=el_key), \
                 mock.patch.object(gui._live_session_module, "LiveSession", side_effect=session):
-            gui.App._launch_live_session(app, "/v.mp4", "file", title=None)
+            gui.App._launch_live_session(app, source, "file", title=None)
         return captured["cfg"]
+
+    def test_the_decoder_opens_the_audio_of_joined_streams(self):
+        joined = _joined_for_mpv("https://cdn/v?a=%2C1", "https://cdn/a?b=%2C2")
+        self.assertEqual(self._launch({}, source=joined).source, "https://cdn/a?b=%2C2")
+        self.assertEqual(self._launch({}).source, "/v.mp4")
+        # the model benchmark reads the loaded media too
+        app = SimpleNamespace(_player_backend=Mock(), _player_controller=Mock(
+            state=SimpleNamespace(item=SimpleNamespace(path=joined, kind="source"))))
+        self.assertEqual(gui.App._live_media_path(app), "https://cdn/a?b=%2C2")
 
     def test_file_slider_is_the_file_buffer(self):
         settings = self._launch({}).settings

@@ -10,6 +10,7 @@ from pathlib import Path
 from unittest import mock
 
 from videotranslator.input_source import (
+    audio_address,
     build_ytdlp_audio_options,
     build_ytdlp_options,
     download_audio_url,
@@ -164,7 +165,8 @@ class InputSourceTests(unittest.TestCase):
                 "acodec": "mp4a", "vcodec": "avc1"}
         _result, captured = self._resolve(info)
         clients = captured["opts"]["extractor_args"]["youtube"]["player_client"]
-        self.assertEqual(clients, ["tv", "android_vr", "web_embedded", "web", "ios", "android"])
+        self.assertEqual(clients, ["tv", "android_vr", "web_embedded", "web", "ios", "android",
+                                   "default"])
         # Downloads keep yt-dlp's own default choice (PR #1): live-only override.
         with mock.patch("videotranslator.js_runtime.resolve_js_runtimes", return_value=None):
             download_clients = build_ytdlp_options("/tmp/videos")["extractor_args"]["youtube"]["player_client"]
@@ -732,6 +734,179 @@ class _MediaHandler(http.server.BaseHTTPRequestHandler):
             self.wfile.write(body[start:len(body) // 2] if first else body[start:])
         except OSError:
             pass
+
+
+class _YoutubeHandler(http.server.BaseHTTPRequestHandler):
+    """Streams whose name says what the server answers, like YouTube's."""
+
+    def log_message(self, *args):
+        pass
+
+    def do_GET(self):
+        self.server.asked.append(self.path[1:])
+        self.server.agents.add(self.headers.get("User-Agent"))
+        if self.path.endswith(".m3u8"):
+            child = {"/master.m3u8": "media-ok.m3u8", "/media-ok.m3u8": "ok-seg.ts",
+                     "/media-bad.m3u8": "403-seg.ts"}[self.path]
+            body = f"#EXTM3U\n#EXT-X-VERSION:3\n\n{child}\n".encode()
+            code = 206
+        else:
+            body = b"0123456789"
+            code = int(self.path[1:4]) if self.path[1:4].isdigit() else 206
+        self.send_response(code)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        with contextlib.suppress(OSError):
+            self.wfile.write(body)
+
+
+class YoutubeRefusedStreamTests(unittest.TestCase):
+    """YouTube can hand out links that answer 403: the live resolver asks the
+    server before the player and the decoder open them."""
+
+    def setUp(self):
+        self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _YoutubeHandler)
+        self.server.asked, self.server.agents = [], set()
+        self.base = f"http://127.0.0.1:{self.server.server_port}/"
+        self.addCleanup(self.server.server_close)
+        self.addCleanup(self.server.shutdown)
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.logs, self.pauses, self.opts = [], [], []
+        for patch in (
+            mock.patch.dict(os.environ, {"NO_PROXY": "127.0.0.1", "no_proxy": "127.0.0.1"}),
+            mock.patch("videotranslator.js_runtime.ensure_js_runtime", return_value={}),
+            mock.patch("videotranslator.input_source._detect_browser", return_value=None),
+            mock.patch("videotranslator.input_source._configured_cookies_file",
+                       return_value=None),
+        ):
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def _muxed(self, name, height=360):
+        return {"url": self.base + name, "acodec": "mp4a", "vcodec": "avc1", "height": height}
+
+    def _video(self, name, height=360, vcodec="avc1.4D400C", protocol="https"):
+        return {"url": self.base + name, "acodec": "none", "vcodec": vcodec,
+                "height": height, "protocol": protocol}
+
+    def _audio(self, name, preference=None):
+        return {"url": self.base + name, "acodec": "opus", "vcodec": "none",
+                "language_preference": preference}
+
+    def _resolve(self, *extractions, key="Youtube"):
+        """Resolve with the formats of each extraction (worst to best, as
+        yt-dlp lists them; the last muxed one is the selected format)."""
+        opts_seen = self.opts
+
+        class FakeYDL:
+            def __init__(self, opts):
+                opts_seen.append(opts)
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                return None
+
+            def extract_info(self, url, download):
+                formats = extractions[min(len(opts_seen), len(extractions)) - 1]
+                muxed = [f for f in formats if "none" not in (f["acodec"], f["vcodec"])]
+                return {"title": "T", "extractor_key": key, "formats": formats,
+                        **(muxed[-1] if muxed else {})}
+
+        stream, title = resolve_stream_url(
+            "https://youtu.be/x", ytdlp_cls=FakeYDL, log_cb=self.logs.append,
+            sleep=self.pauses.append)
+        self.assertEqual(title, "T")
+        self.assertNotIn(self.base, audio_address(stream)[1:])
+        return stream.replace(self.base, ""), audio_address(stream).replace(self.base, "")
+
+    def test_a_working_link_costs_one_request(self):
+        self.assertEqual(self._resolve([self._muxed("ok.mp4")]), ("ok.mp4", "ok.mp4"))
+        self.assertEqual(self.server.asked, ["ok.mp4"])
+        # asked as PyAV will ask, not as yt-dlp
+        self.assertTrue(all(agent.startswith("Lavf/") for agent in self.server.agents))
+
+    def test_a_refused_link_gives_way_to_the_next_format(self):
+        for refusal in ("403", "410"):
+            with self.subTest(refusal=refusal):
+                self.opts.clear()
+                self.assertEqual(
+                    self._resolve([self._muxed("ok.mp4"), self._muxed(refusal + ".mp4", 720)]),
+                    ("ok.mp4", "ok.mp4"))
+                self.assertEqual(len(self.opts), 1)
+        self.assertEqual(self.pauses, [])
+
+    def test_separate_streams_replace_a_refused_muxed_one(self):
+        # What YouTube served on 2026-12-22: itag 18 answers 403 and the only
+        # streams that answer 206 are the separate ones.
+        player, audio = self._resolve([
+            self._audio("ok-dub", -1), self._audio("ok-original", 10), self._audio("ok-dub2", -1),
+            self._video("ok-h264-lower-rate"), self._video("ok-h264"), self._video("ok-h264-hls", protocol="m3u8_native"),
+            self._video("ok-vp9", vcodec="vp9"), self._video("ok-1080", 1080),
+            self._muxed("403.mp4")])
+        self.assertEqual(audio, "ok-original")
+        length = {name: len(self.base + name) for name in ("ok-h264", "ok-original")}
+        self.assertEqual(
+            player, f"edl://!new_stream;!no_clip;!no_chapters;%{length['ok-h264']}%ok-h264;"
+            f"!new_stream;!no_clip;!no_chapters;%{length['ok-original']}%ok-original")
+        self.assertEqual(self.server.asked, ["403.mp4", "ok-h264", "ok-original"])
+
+    def test_the_best_audio_wins_when_no_language_is_preferred(self):
+        # yt-dlp says None on YouTube's HLS formats and -1 on the others.
+        self.assertEqual(
+            self._resolve([{**self._audio("ok-hls"), "acodec": None}, self._audio("ok-low", -1),
+                           self._audio("ok-best", -1), self._video("ok-v")])[1], "ok-best")
+
+    def test_audio_without_a_codec_name_is_audio(self):
+        audio = {**self._audio("ok-hls-audio"), "acodec": None}
+        images = {"url": self.base + "ok-images", "acodec": "none", "vcodec": "none"}
+        self.assertEqual(self._resolve([images, audio, self._video("ok-v")])[1], "ok-hls-audio")
+
+    def test_a_playlist_is_refused_with_its_first_segment(self):
+        self.assertEqual(
+            self._resolve([self._muxed("master.m3u8"), self._muxed("media-bad.m3u8", 720)]),
+            ("master.m3u8", "master.m3u8"))
+        self.assertEqual(self.server.asked, ["media-bad.m3u8", "403-seg.ts",
+                                             "master.m3u8", "media-ok.m3u8", "ok-seg.ts"])
+
+    def test_a_new_extraction_follows_when_every_stream_is_refused(self):
+        self.assertEqual(self._resolve([self._muxed("403.mp4")], [self._muxed("ok.mp4")]),
+                         ("ok.mp4", "ok.mp4"))
+        self.assertEqual((len(self.opts), len(self.pauses)), (2, 1))
+        self.assertFalse(any("VPN" in line for line in self.logs))
+
+    def test_it_gives_up_with_a_clear_message(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            # A browser download in the current folder is not ours to delete.
+            self.addCleanup(os.chdir, os.getcwd())
+            os.chdir(tmp)
+            film = Path("film.mkv.part")
+            self.pauses = mock.Mock()
+            self.pauses.append.side_effect = (
+                lambda _s: self.pauses.append.call_count == 1 and film.write_bytes(b"x"))
+            with self.assertRaisesRegex(RuntimeError, "403: YouTube refused every stream"):
+                self._resolve([self._muxed("403.mp4"), self._video("403-v"), self._audio("ok-a")])
+            self.assertTrue(film.exists())
+            os.chdir(os.path.dirname(tmp))
+        self.assertEqual(len(self.opts), 3)
+        self.assertEqual(len([line for line in self.logs if "anti-bot" in line]), 1)
+
+    def test_only_a_definite_refusal_rejects_a_link(self):
+        for name in ("405.mp4", "416.mp4", "404.mp4", "500.mp4"):
+            with self.subTest(name=name):
+                self.opts.clear()
+                self.assertEqual(self._resolve([self._muxed(name)]), (name, name))
+        for error in (TimeoutError("slow"), OSError("reset")):
+            with self.subTest(error=error), \
+                    mock.patch("urllib.request.urlopen", side_effect=error):
+                self.opts.clear()
+                self.assertEqual(self._resolve([self._muxed("403.mp4")]), ("403.mp4", "403.mp4"))
+
+    def test_other_sites_are_not_asked(self):
+        self.assertEqual(self._resolve([self._muxed("403.mp4")], key="Generic"),
+                         ("403.mp4", "403.mp4"))
+        self.assertEqual(self.server.asked, [])
 
 
 class _PlainMediaHandler(_MediaHandler):

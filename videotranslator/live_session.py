@@ -563,6 +563,11 @@ class LiveSession:
         deadline = self._clock() + timeout_s
         ok = True
         stuck = []
+        if self._synth is not None:
+            # Tell it to stop now: a slow thread below can use up the whole
+            # timeout, and the TTS worker was then reported stuck for no reason.
+            with contextlib.suppress(Exception):
+                self._synth.stop(0.0)
         for thread in self._threads:
             remaining = max(0.0, deadline - self._clock())
             thread.join(remaining)

@@ -12,6 +12,10 @@ from pathlib import Path
 from typing import Any
 
 
+# Runs inference.py without failing on the frames that have no face.
+WAV2LIP_LAUNCHER = os.path.join(os.path.dirname(os.path.abspath(__file__)), "wav2lip_launcher.py")
+
+
 def select_torch_device_and_release_vram() -> str:
     """Return the preferred torch device and free CUDA cache when possible."""
     try:
@@ -47,6 +51,7 @@ def build_wav2lip_command(
     """Build the Wav2Lip inference command."""
     return [
         python_executable,
+        WAV2LIP_LAUNCHER,
         str(inference_py),
         "--checkpoint_path",
         str(checkpoint_path),

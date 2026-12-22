@@ -131,9 +131,10 @@ class PlayerController:
         The live source is the only MediaItem whose path is an http(s) URL
         (local source files and finished dubbed results are filesystem paths,
         even though both can carry kind="source"), so the URL scheme is the
-        discriminant, not the kind. Finished files keep options=None.
+        discriminant, not the kind (edl:// joins two URLs, see input_source).
+        Finished files keep options=None.
         """
-        if is_probable_url(item.path):
+        if is_probable_url(item.path) or item.path.startswith("edl://"):
             return stream_session_options(STREAM_RECONNECT_DELAY_MAX_S)
         return None
 

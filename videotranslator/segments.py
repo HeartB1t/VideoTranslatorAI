@@ -59,6 +59,148 @@ _CONTINUATION_TOKENS_BY_LANG: dict[str, tuple[str, ...]] = {
 _TRAILING_PUNCT_RE = re.compile(r"[\s\.,;:?!\"\'\)\]\}…]+$")
 
 
+# --- Sentence splitting for sentence-level translation models ---------------
+# Words written with a dot that never end a sentence, by language. A lowercase
+# entry also matches capitalised; a capitalised entry matches only as written,
+# because the lowercase form can be an ordinary word ("rep.", "av.").
+_ABBREVIATIONS_ANY = frozenset("Dr Mr Mrs Ms Prof St vs".split())
+_ABBREVIATIONS: dict[str, frozenset[str]] = {
+    lang: frozenset(words.split()) for lang, words in {
+        "cs": "p dr prof ing mgr sv ul gen tzv",
+        "da": "dr prof hr fr sct ca",
+        "de": "dr prof hr fr nr bzw ca sog evtl Mio Mrd Tsd",
+        "el": "κ δρ καθ οδ",
+        "en": "Gen Col Capt Lt Sgt Rev Gov Sen Rep Pres Hon Mt Ft Inc Ltd Co Corp "
+              "Adm Maj Cmdr Cdr Pvt Cpl Brig",
+        "es": "sr sra srta dr dra prof lic ing gral ud uds dña sta sto EE",
+        "fr": "mm dr prof av ap",
+        "hi": "डॉ",
+        "hu": "dr prof ifj özv",
+        "id": "dr prof jl bpk tn ny",
+        "it": "sig sigg dott prof avv ing gen dr rag mons on geom arch",
+        "nb": "dr prof hr fr ca",
+        "nl": "dr prof dhr mevr mw ir ca",
+        "no": "dr prof hr fr ca",
+        "pl": "p prof ul św inż ks gen tzw",
+        "pt": "sr sra srta dr dra prof profa eng",
+        "ro": "dl dna dr prof str sf",
+        "ru": "г ул им проф св гг",
+        "sv": "dr prof hr ca",
+        "tr": "dr prof doç Av sn",
+        "uk": "м вул ім проф св",
+        "vi": "TP TS GS PGS ThS BS",
+    }.items()
+}
+# Dotted words that belong to the number after them ("No. 5", "Jan. 3"), in any
+# language; before a word they are ordinary sentence ends ("No. I can't.").
+_ABBREVIATIONS_BEFORE_NUMBER = frozenset(
+    "no nr num n° fig figs pp pag vol ch cap sec art ca approx tel kl abs str "
+    "jan feb mar apr jun jul aug sep sept oct nov dec".split())
+# Languages that write ordinals with a dot ("am 3. Oktober").
+_DOT_ORDINAL_LANGS = frozenset(("cs", "da", "de", "fi", "hu", "nb", "no", "pl", "tr"))
+
+_CJK = r"\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff\uac00-\ud7af"
+_SENTENCE_END_RE = re.compile(
+    # Latin-style marks need a space and a plausible sentence start after them.
+    r"(?P<mark>[.!?;\u037e\u2026]+)[\"'\u2018-\u201f\u00ab\u00bb)\]]*\s+"
+    r"(?=(?:[\"'\u2018\u201c\u201e\u00ab(\[\u00bf\u00a1\u2013\u2014-]\s*)*(?P<next>\w))"
+    # Full-width marks, dandas and the Arabic question mark need no space.
+    r"|[\u3002\uff01\uff1f\uff61\u0964\u06d4\u061f]+\s*(?=\S)"
+    # "!" and "?" glued to the next CJK sentence.
+    rf"|[!?]+(?=[{_CJK}])"
+)
+_NON_CJK_LETTER_RE = re.compile(rf"[^\W\d_{_CJK}]")
+_SPACED_ABBREVIATION_RE = re.compile(r"(?:[^\W\d_]|Chr|Kr)\.")
+_DOTTED_TOKEN_RE = re.compile(r"\w\.[^\W\d_]{1,2}")
+_CJK_QUOTES = ("\u300c\u300d", "\u300e\u300f", "\u201c\u201d", "\uff08\uff09", "()")
+
+
+def _is_sentence_end(piece: str, match: re.Match, lang: str) -> bool:
+    """Whether ``match`` really ends the sentence ``piece`` (text up to the mark)."""
+    if not any(ch.isalpha() for ch in piece):
+        return False                            # "1. First", "... So"
+    mark = match.group("mark")
+    if mark is None:
+        # Never cut inside a quotation: the sentence goes on after it.
+        return all(piece.count(a) <= piece.count(b) for a, b in _CJK_QUOTES)
+    if (";" in mark or "\u037e" in mark) and lang != "el":
+        return False                            # only Greek ends questions so
+    first = match.group("next")
+    if first.islower():
+        return False
+    if mark != ".":
+        return True
+    token = re.split(r"[\s(\[\"\u201c\u201e\u00ab]", piece)[-1]
+    if _DOTTED_TOKEN_RE.search(token[-4:]):     # "U.S.", "p.m.", "z.B.", "Ph.D."
+        return False
+    if _NON_CJK_LETTER_RE.fullmatch(token):
+        # Initials: "J. Smith". A lowercase letter is usually a word (Swedish
+        # "i"), unless an abbreviation goes on after it: "z. B.", "44 a. C.".
+        rest = match.string[match.end():]
+        if not token.islower() or first.isdigit() or _SPACED_ABBREVIATION_RE.match(rest):
+            return token == "I" and lang == "en"
+    if lang in _DOT_ORDINAL_LANGS and re.fullmatch(r"\d{1,3}", token):
+        return False
+    if first.isdigit() and token.lower() in _ABBREVIATIONS_BEFORE_NUMBER:
+        return False
+    token = re.split("['\u2019]", token)[-1]       # Italian "l'avv. Rossi"
+    known = _ABBREVIATIONS_ANY | _ABBREVIATIONS.get(lang, frozenset())
+    return token not in known and token[:1].lower() + token[1:] not in known
+
+
+def split_sentences(text: str, lang: str = "") -> list[str]:
+    """Split ``text`` into sentences, keeping doubtful cases together.
+
+    Text only, unlike :func:`split_on_punctuation`, which also shares out the
+    timing and may cut after an abbreviation. ``lang`` is the language of
+    ``text``. Returns ``[]`` for blank text; no character except the white
+    space between the sentences is lost.
+    """
+    text = (text or "").strip()
+    lang = (lang or "").lower().split("-")[0]
+    cuts = [0]
+    for match in _SENTENCE_END_RE.finditer(text):
+        if _is_sentence_end(text[cuts[-1]:match.start()], match, lang):
+            cuts.append(match.end())
+    if len(cuts) > 1 and not any(ch.isalpha() for ch in text[cuts[-1]:]):
+        cuts.pop()                              # a bare number is no sentence
+    return [text[a:b].strip() for a, b in zip(cuts, cuts[1:] + [len(text)]) if text]
+
+
+def _is_short(sentence: str) -> bool:
+    words = sentence.split()
+    if re.search(f"[{_CJK}]", sentence):
+        return sum(ch.isalnum() for ch in sentence) <= 4
+    return len(words) <= 2
+
+
+def translation_units(text: str, lang: str = "") -> list[str]:
+    """The pieces of ``text`` to give a sentence-level model one at a time.
+
+    One sentence each, but a very short one ("Hmm.", "Oh no!") goes with the
+    next: alone, OPUS-MT invents text or loops on it ("Nein, nein, nein...").
+    """
+    units: list[str] = []
+    held = ""
+    for sentence in split_sentences(text, lang):
+        held = f"{held} {sentence}".strip()
+        if not _is_short(sentence):
+            units.append(held)
+            held = ""
+    if held:
+        if units:
+            units[-1] = f"{units[-1]} {held}"
+        else:
+            units.append(held)
+    return units
+
+
+def join_sentences(sentences: list[str], lang: str) -> str:
+    """Join translated sentences; Chinese and Japanese put no space between them."""
+    sep = "" if (lang or "").lower().split("-")[0] in ("zh", "ja") else " "
+    return sep.join(s.strip() for s in sentences if s.strip())
+
+
 def split_on_punctuation(
     segments: list[dict],
     min_duration: float = 1.0,

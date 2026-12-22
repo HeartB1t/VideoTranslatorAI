@@ -225,6 +225,10 @@ class PlayerControllerTests(unittest.TestCase):
         # the existing 256MiB demuxer cache still travels with the stream options
         self.assertEqual(options.get("demuxer_max_bytes"), str(256 * 1024 * 1024))
 
+    def test_joined_streams_pass_reconnect_options_too(self):
+        self.controller.load(MediaItem("edl://!new_stream;%9%https://a", "source", "yt"))
+        self.assertEqual(self.backend.calls[-1][4].get("network_timeout"), "10")
+
     def test_load_of_a_finished_file_passes_no_stream_options(self):
         self.controller.load(self.result, paused=True, start=0)
         load_calls = [call for call in self.backend.calls if call[0] == "load"]

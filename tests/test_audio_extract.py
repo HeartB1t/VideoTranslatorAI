@@ -184,7 +184,7 @@ class ExtractMusicOrchestratorTests(unittest.TestCase):
             self.assertEqual(cmds[0][-1], str(dest))
 
     def test_instrumental_decodes_the_source_to_a_44k_stereo_wav_first(self):
-        # Demucs loads through torchaudio, whose soundfile backend cannot open
+        # The Demucs input is read with soundfile, which cannot open
         # video or web containers (mp4, webm, m4a), and htdemucs is a 2-channel
         # 44.1 kHz model: the separator gets ffmpeg's decoded WAV, never the
         # source itself.
@@ -300,8 +300,8 @@ class ExtractMusicOrchestratorTests(unittest.TestCase):
 class ExtractMusicRealDecodeTests(unittest.TestCase):
     def test_separator_reads_a_44k_stereo_wav_decoded_from_a_5_1_video(self):
         # Field bug (ultrareview 2026-10-20): "Instrumental only" on an mp4
-        # failed with "Format not recognised" (Demucs loads through torchaudio,
-        # whose soundfile backend cannot open video containers) and a 5.1 track
+        # failed with "Format not recognised" (the Demucs input is read
+        # with soundfile, which cannot open video containers) and a 5.1 track
         # crashed the 2-channel htdemucs. Real ffmpeg, real soundfile.
         import numpy
         import soundfile

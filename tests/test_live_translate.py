@@ -75,6 +75,20 @@ class MarianLiveTranslatorTests(unittest.TestCase):
         self.assertTrue(out.ok)
         self.assertIn("opus-mt-en-it", out.text)
 
+    def test_sentences_in_one_text_are_translated_one_by_one(self):
+        tr = _marian(_cached(HELS_ + "opus-mt-en-it"))
+        tr.prepare("en", "it")
+        model = HELS_ + "opus-mt-en-it"
+        self.assertEqual(tr.translate("Yes, I agree. I know Dr. Smith.").text,
+                         f"{model}:Yes, I agree. {model}:I know Dr. Smith.")
+
+    def test_pivot_translates_each_sentence_through_both_legs(self):
+        first, second = HELS_ + "opus-mt-it-en", HELS_ + "opus-mt-tc-big-en-pt"
+        tr = _marian(_cached(first, second))
+        tr.prepare("it", "pt")
+        self.assertEqual(tr.translate("Ciao a tutti. Come state oggi?").text,
+                         f"{second}:{first}:Ciao a tutti. {second}:{first}:Come state oggi?")
+
     def test_pivot_runs_both_legs(self):
         tr = _marian(_cached(HELS_ + "opus-mt-it-en", HELS_ + "opus-mt-tc-big-en-pt"))
         tr.prepare("it", "pt")

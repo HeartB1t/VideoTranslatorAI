@@ -11,6 +11,7 @@ from videotranslator.quality_flags import (
     add_quality_flag,
     compute_segment_quality_flags,
 )
+from videotranslator.segments import join_sentences, translation_units
 
 # Google Translate (unofficial endpoint via deep-translator) throttles bursts
 # with HTTP 429. Pace the requests and retry transient errors with backoff.
@@ -130,28 +131,31 @@ def _translate_with_marian(segments: list[dict], src: str, target: str) -> list[
         model = model.to(device)
         print(f"     → MarianMT loaded ({model_name}, device={device})", flush=True)
 
-        texts = [(seg.get("text") or "").strip() for seg in segments]
-        results: list[str] = []
+        # The OPUS-MT models are trained on single sentences: given two or more
+        # in one input they often translate only one of them. Translate them
+        # one by one (batched across segments) and rejoin them per segment;
+        # very short ones stay with the next (see translation_units).
+        sentences = [translation_units(seg.get("text") or "", m_src) for seg in segments]
+        texts = [s for seg_sentences in sentences for s in seg_sentences]
+        outputs: list[str] = []
         batch_size = 8
         for i in range(0, len(texts), batch_size):
             raise_if_cancelled()
             batch = texts[i:i + batch_size]
-            # Preserve empty strings to keep indices aligned
-            non_empty_idx = [j for j, t in enumerate(batch) if t]
-            batch_out = [""] * len(batch)
-            if non_empty_idx:
-                inputs = tokenizer(
-                    [batch[j] for j in non_empty_idx],
-                    return_tensors="pt", padding=True,
-                    truncation=True, max_length=512,
-                ).to(device)
-                with torch.no_grad():
-                    translated = model.generate(**inputs)
-                decoded = [tokenizer.decode(t, skip_special_tokens=True) for t in translated]
-                for j, out in zip(non_empty_idx, decoded):
-                    batch_out[j] = out
-            results.extend(batch_out)
+            inputs = tokenizer(
+                batch, return_tensors="pt", padding=True,
+                truncation=True, max_length=512,
+            ).to(device)
+            with torch.no_grad():
+                translated = model.generate(**inputs)
+            for source, t in zip(batch, translated):
+                outputs.append(tokenizer.decode(t, skip_special_tokens=True) or source)
             print(f"     {min(i + batch_size, len(texts))}/{len(texts)}...", end="\r", flush=True)
+
+        # Blank segments have no sentences and stay blank, in their place.
+        remaining = iter(outputs)
+        results = [join_sentences([next(remaining) for _ in seg_sentences], m_tgt)
+                   for seg_sentences in sentences]
 
         translated_segs = []
         for seg, tr in zip(segments, results):

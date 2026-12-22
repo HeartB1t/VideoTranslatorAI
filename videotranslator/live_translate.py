@@ -13,6 +13,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 
 from videotranslator.platforms import loopback_ipv4
+from videotranslator.segments import join_sentences, translation_units
 from videotranslator.translation import _marian_normalize_lang
 
 # Per-sentence hard timeouts (design 4.9).
@@ -289,6 +290,7 @@ class MarianLiveTranslator:
         self._clock = clock or _t.monotonic
         self._legs: list[tuple[Any, Any, str | None]] = []  # (tokenizer, model, token)
         self._pivot = False
+        self._langs = ("", "")
         self._executor = concurrent.futures.ThreadPoolExecutor(max_workers=1)
 
     def _load(self):
@@ -314,6 +316,7 @@ class MarianLiveTranslator:
         if route is None:
             raise LiveTranslateError("marian_pair", {"src": src, "tgt": tgt})
         self._pivot = route.pivot
+        self._langs = (src, tgt)
         tok_loader, mdl_loader, device = self._load()
         self._device = device
         self._legs = []
@@ -341,10 +344,15 @@ class MarianLiveTranslator:
         return tokenizer.batch_decode(generated, skip_special_tokens=True)[0].strip()
 
     def _translate_sync(self, text: str) -> str:
-        current = text
-        for tokenizer, model, token in self._legs:
-            current = self._run_leg(tokenizer, model, token, current)
-        return current
+        # Short sentences can reach us joined ("Yes. I know."), and the models
+        # drop content when one input holds several: one at a time.
+        src, tgt = self._langs
+        done = []
+        for current in translation_units(text, src):
+            for tokenizer, model, token in self._legs:
+                current = self._run_leg(tokenizer, model, token, current)
+            done.append(current)
+        return join_sentences(done, tgt)
 
     def translate(self, text: str, *, context=(), timeout_s: float = 5.0) -> Outcome:
         start = self._clock()

@@ -1,11 +1,16 @@
+import contextlib
+import os
 import subprocess
 import sys
+import tempfile
 import types
 import unittest
 from unittest import mock
 
-import os
+import numpy as np
+import soundfile as sf
 
+from videotranslator import media
 from videotranslator.media import (
     build_extract_audio_cmd,
     build_resample_vocals_cmd,
@@ -13,6 +18,7 @@ from videotranslator.media import (
     extract_audio,
     media_path_arg,
     run_ffmpeg,
+    separate_audio,
     separate_instrumental,
 )
 
@@ -109,81 +115,165 @@ class MediaTests(unittest.TestCase):
         self.assertEqual(demucs_apply_kwargs(apply_model, "cpu"), {"device": "cpu"})
 
 
-class _NullCtx:
-    def __enter__(self):
-        return self
+class _FakeTensor(np.ndarray):
+    def numpy(self):
+        return np.asarray(self)
 
-    def __exit__(self, *_a):
-        return False
+    def to(self, device):
+        raise AssertionError(f"the full mix must stay on the CPU, not on {device}")
 
 
-class SeparateInstrumentalTests(unittest.TestCase):
-    """Task 3: full-quality instrumental via Demucs, with Demucs mocked so no
-    real model is loaded (CI has no torch/demucs)."""
+class _FakeDemucs:
+    """Stand-in for torch and demucs (CI has neither). The stems of call ``n``
+    are the mix times ``STEM_GAINS`` times ``call_gain(n)``."""
 
-    def test_separate_instrumental_saves_full_quality_background(self):
-        class FakeTensor:
-            def __init__(self, shape=(2, 1000)):
-                self.shape = shape
+    STEM_GAINS = (0.1, 0.2, 0.3, 0.4)
 
-            def repeat(self, *_a):
-                return FakeTensor((2, self.shape[1]))
-
-            def to(self, _device):
-                return self
-
-            def unsqueeze(self, _dim):
-                return self
-
-            def __getitem__(self, _idx):
-                return self
-
-            def sum(self, _dim):
-                return self
-
-            def cpu(self):
-                return self
-
-        saved: list[tuple] = []
-
-        fake_torch = types.SimpleNamespace(
-            cuda=types.SimpleNamespace(
-                is_available=lambda: False,
-                empty_cache=lambda: saved.append(("empty_cache",)),
-            ),
-            no_grad=lambda: _NullCtx(),
+    def __init__(self, cuda=False, call_gain=lambda n: 1.0):
+        self.call_gain = call_gain
+        self.calls = []
+        self.cache_cleared = 0
+        torch = types.SimpleNamespace(
+            cuda=types.SimpleNamespace(is_available=lambda: cuda,
+                                       empty_cache=self._empty_cache),
+            no_grad=contextlib.nullcontext,
+            from_numpy=lambda a: a.view(_FakeTensor),
         )
-        fake_torchaudio = types.SimpleNamespace(
-            load=lambda _p: (FakeTensor((2, 1000)), 48000),
-            save=lambda path, tensor, sr: saved.append((path, tensor, sr)),
-        )
-        fake_pretrained = types.SimpleNamespace(
-            get_model=lambda _name: types.SimpleNamespace(to=lambda _d: None)
-        )
-        fake_apply = types.SimpleNamespace(apply_model=lambda *a, **k: FakeTensor())
-        fake_demucs = types.ModuleType("demucs")
-        fake_demucs.pretrained = fake_pretrained
-        fake_demucs.apply = fake_apply
-
-        modules = {
-            "torch": fake_torch,
-            "torchaudio": fake_torchaudio,
-            "demucs": fake_demucs,
-            "demucs.pretrained": fake_pretrained,
-            "demucs.apply": fake_apply,
+        demucs = types.ModuleType("demucs")
+        demucs.pretrained = types.SimpleNamespace(
+            get_model=lambda _name: types.SimpleNamespace(to=lambda _d: None))
+        demucs.apply = types.SimpleNamespace(apply_model=self._apply_model)
+        self.modules = {
+            "torch": torch, "demucs": demucs,
+            "demucs.pretrained": demucs.pretrained, "demucs.apply": demucs.apply,
         }
-        logs: list[str] = []
-        with mock.patch.dict(sys.modules, modules):
-            result = separate_instrumental(
-                "song.wav", "/tmp/instr.wav", log_cb=logs.append)
 
-        self.assertEqual(result, "/tmp/instr.wav")
-        self.assertEqual(len(saved), 1)
-        saved_path, _tensor, saved_sr = saved[0]
-        self.assertEqual(saved_path, "/tmp/instr.wav")
-        self.assertEqual(saved_sr, 48000)  # original sample rate, not resampled
-        self.assertTrue(any("Demucs" in line or "nstrumental" in line
-                            for line in logs))
+    def _empty_cache(self):
+        self.cache_cleared += 1
+
+    def _apply_model(self, _model, mix, *, device):
+        gain = self.call_gain(len(self.calls))
+        self.calls.append((mix.shape, device))
+        gains = np.array(self.STEM_GAINS, dtype="float32")[None, :, None, None]
+        return mix[:, None] * gains * np.float32(gain)
+
+
+class DemucsSeparationTests(unittest.TestCase):
+    """The mix never goes to the GPU as a whole, and a long file is processed in
+    bounded blocks joined by a crossfade."""
+
+    SR = 1000
+    TOL = 3 / 32768  # two 16-bit roundings
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.tmp = tmp.name
+        self.src = os.path.join(self.tmp, "in.wav")
+        self.out = os.path.join(self.tmp, "out.wav")
+        for name, value in (("DEMUCS_BLOCK_SECONDS", 3), ("DEMUCS_OVERLAP_SECONDS", 1)):
+            patcher = mock.patch.object(media, name, value, create=True)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def _write_source(self, frames, channels=2):
+        rng = np.random.default_rng(0)
+        data = rng.uniform(-0.9, 0.9, (frames, channels))
+        sf.write(self.src, data, self.SR, "PCM_16")
+        return data
+
+    def _instrumental(self, fake, log_cb=None):
+        with mock.patch.dict(sys.modules, fake.modules):
+            self.assertEqual(
+                separate_instrumental(self.src, self.out, log_cb=log_cb), self.out)
+        data, rate = sf.read(self.out, always_2d=True)
+        self.assertEqual(rate, self.SR)  # original sample rate, not resampled
+        return data
+
+    def test_short_instrumental_is_one_pass_and_stereo(self):
+        data = self._write_source(3000)
+        fake = _FakeDemucs()
+        logs = []
+        result = self._instrumental(fake, logs.append)
+        self.assertEqual([shape for shape, _ in fake.calls], [(1, 2, 3000)])
+        np.testing.assert_allclose(result, data * 0.6, atol=self.TOL)
+        self.assertIn("nstrumental", logs[0])
+
+    def test_mono_source_is_duplicated_to_stereo(self):
+        data = self._write_source(500, channels=1)
+        result = self._instrumental(_FakeDemucs())
+        np.testing.assert_allclose(result, np.repeat(data, 2, axis=1) * 0.6, atol=self.TOL)
+
+    def test_long_file_is_split_into_bounded_blocks_without_loss(self):
+        # Around the block (3000) and hop (2000) boundaries, and well past them.
+        for frames in (3001, 5000, 5001, 7000, 12345):
+            with self.subTest(frames=frames):
+                data = self._write_source(frames)
+                fake = _FakeDemucs()
+                result = self._instrumental(fake)
+                sizes = [shape[-1] for shape, _ in fake.calls]
+                self.assertLessEqual(max(sizes), 3000)
+                self.assertGreater(min(sizes), 1000)
+                self.assertEqual(len(result), frames)
+                np.testing.assert_allclose(result, data * 0.6, atol=self.TOL)
+
+    def test_blocks_are_crossfaded_not_cut(self):
+        sf.write(self.src, np.full((9000, 2), 0.5), self.SR, "PCM_16")
+        # Blocks that disagree by 50 % would click if they were just joined.
+        result = self._instrumental(_FakeDemucs(call_gain=lambda n: 1.0 + 0.5 * (n % 2)))
+        self.assertAlmostEqual(result.min(), 0.30, places=3)
+        self.assertAlmostEqual(result.max(), 0.45, places=3)
+        self.assertLess(np.abs(np.diff(result, axis=0)).max(), 0.001)
+
+    def test_separate_audio_keeps_the_mix_off_the_gpu(self):
+        data = self._write_source(7000)
+        fake = _FakeDemucs(cuda=True)
+        resampled = []
+        with mock.patch.dict(sys.modules, fake.modules):
+            vocals_16k, bg_path = separate_audio(
+                self.src, self.tmp, ffmpeg_runner=lambda cmd, _step: resampled.append(cmd))
+        self.assertEqual({device for _, device in fake.calls}, {"cuda"})
+        self.assertEqual(fake.cache_cleared, 1)
+        vocals_raw = os.path.join(self.tmp, "vocals_raw.wav")
+        self.assertEqual(resampled, [build_resample_vocals_cmd(vocals_raw, vocals_16k)])
+        mono = data.mean(axis=1)
+        np.testing.assert_allclose(sf.read(vocals_raw)[0], mono * 0.4, atol=self.TOL)
+        np.testing.assert_allclose(sf.read(bg_path)[0], mono * 0.6, atol=self.TOL)
+
+    def test_a_demucs_failure_reaches_the_caller_and_frees_the_gpu(self):
+        # The pipeline catches it and goes on without separation.
+        self._write_source(7000)
+
+        def fail_on_second(n):
+            if n == 1:
+                raise RuntimeError("CUDA out of memory")
+            return 1.0
+
+        fake = _FakeDemucs(cuda=True, call_gain=fail_on_second)
+        with mock.patch.dict(sys.modules, fake.modules), \
+                self.assertRaisesRegex(RuntimeError, "out of memory"):
+            separate_audio(self.src, self.tmp, ffmpeg_runner=mock.Mock())
+        self.assertEqual(fake.cache_cleared, 1)
+
+    def test_a_stop_is_noticed_between_blocks(self):
+        from videotranslator import job_cancel
+        self.addCleanup(job_cancel.reset)
+        self._write_source(9000)
+
+        def stop(_n):
+            job_cancel.request_cancel()
+            return 1.0
+        fake = _FakeDemucs(call_gain=stop)
+        with mock.patch.dict(sys.modules, fake.modules), \
+                self.assertRaises(job_cancel.JobCancelled):
+            separate_audio(self.src, self.tmp, ffmpeg_runner=mock.Mock())
+        self.assertEqual(len(fake.calls), 1)
+
+    def test_an_empty_track_says_why(self):
+        self._write_source(0)
+        with mock.patch.dict(sys.modules, _FakeDemucs().modules), \
+                self.assertRaisesRegex(RuntimeError, "empty"):
+            separate_audio(self.src, self.tmp, ffmpeg_runner=mock.Mock())
 
 
 if __name__ == "__main__":

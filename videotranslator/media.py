@@ -8,7 +8,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from videotranslator.job_cancel import run_tracked
+from videotranslator.job_cancel import raise_if_cancelled, run_tracked
 
 
 SubprocessRun = Callable[..., Any]
@@ -109,6 +109,73 @@ def extract_audio(
         log_cb(f"     -> {audio_path}")
 
 
+# Demucs works on blocks of this length, so memory does not grow with duration.
+# The overlap is longer than the model window (7 s) and the crossfade gives least
+# weight to the block edges, where the model lacks context.
+DEMUCS_BLOCK_SECONDS = 300
+DEMUCS_OVERLAP_SECONDS = 10
+
+
+def _demucs_separate(
+    src: Any,
+    mixdown: Callable[[Any], Any],
+    write: Callable[[Any], None],
+) -> None:
+    """Run htdemucs on an open ``SoundFile`` and stream the result to ``write``.
+
+    ``mixdown`` turns the stems of a block (drums, bass, other, vocals; shape
+    ``4 x 2 x frames``) into the ``channels x frames`` array to keep. Audio that
+    fits in one block goes through the model in a single pass. The GUI Stop
+    button is checked before each block.
+    """
+    if not src.frames:
+        raise RuntimeError("the audio track is empty")
+    import numpy as np
+    import torch
+    from demucs import pretrained
+    from demucs.apply import apply_model
+
+    device = "cuda" if torch.cuda.is_available() else "cpu"
+    model = pretrained.get_model("htdemucs")
+    model.to(device)
+
+    block = DEMUCS_BLOCK_SECONDS * src.samplerate
+    overlap = DEMUCS_OVERLAP_SECONDS * src.samplerate
+    hop = block - overlap
+    fade_in = np.linspace(0.0, 1.0, overlap, dtype="float32")
+    start = 0
+    tail = None
+    try:
+        while True:
+            raise_if_cancelled()
+            src.seek(start)
+            mix = src.read(block, dtype="float32", always_2d=True).T
+            if mix.shape[0] == 1:
+                mix = np.repeat(mix, 2, axis=0)
+            # Keep the mix on the CPU: apply_model stores its full output on
+            # mix.device and moves only the chunk being computed to ``device``.
+            with torch.no_grad():
+                stems = apply_model(
+                    model,
+                    torch.from_numpy(np.ascontiguousarray(mix))[None],
+                    **demucs_apply_kwargs(apply_model, device),
+                )[0].numpy()
+            out = mixdown(stems)
+            del stems
+            if tail is not None:
+                out[:, :overlap] = tail * (1 - fade_in) + out[:, :overlap] * fade_in
+            if start + block >= src.frames:
+                write(out)
+                break
+            write(out[:, :hop])
+            tail = out[:, hop:].copy()
+            start += hop
+    finally:
+        del model
+        if device == "cuda":
+            torch.cuda.empty_cache()
+
+
 def separate_audio(
     audio_path: str,
     tmp_dir: str,
@@ -120,43 +187,24 @@ def separate_audio(
     if log_cb is not None:
         log_cb("[2/6] Separating voice/music with Demucs...")
 
-    import torch
-    import torchaudio
-    from demucs import pretrained
-    from demucs.apply import apply_model
-
-    device = "cuda" if torch.cuda.is_available() else "cpu"
-    model = pretrained.get_model("htdemucs")
-    model.to(device)
-
-    waveform, sr = torchaudio.load(audio_path)
-    if waveform.shape[0] == 1:
-        waveform = waveform.repeat(2, 1)
-    waveform = waveform.to(device)
-
-    sources = None
-    try:
-        with torch.no_grad():
-            sources = apply_model(
-                model,
-                waveform.unsqueeze(0),
-                **demucs_apply_kwargs(apply_model, device),
-            )[0]
-        vocals = sources[3].mean(0, keepdim=True).cpu()
-        background = sources[:3].sum(0).mean(0, keepdim=True).cpu()
-    finally:
-        del model, waveform
-        if sources is not None:
-            del sources
-        if device == "cuda":
-            torch.cuda.empty_cache()
+    import numpy as np
+    import soundfile as sf
 
     vocals_raw = os.path.join(tmp_dir, "vocals_raw.wav")
     vocals_16k = os.path.join(tmp_dir, "vocals_16k.wav")
     bg_path = os.path.join(tmp_dir, "background.wav")
 
-    torchaudio.save(vocals_raw, vocals, sr)
-    torchaudio.save(bg_path, background, sr)
+    def mixdown(stems: Any) -> Any:
+        return np.stack([stems[3].mean(0), stems[:3].sum(0).mean(0)])
+
+    with sf.SoundFile(audio_path) as src, \
+            sf.SoundFile(vocals_raw, "w", src.samplerate, 1, "PCM_16") as vocals, \
+            sf.SoundFile(bg_path, "w", src.samplerate, 1, "PCM_16") as background:
+        def write(out: Any) -> None:
+            vocals.write(out[0])
+            background.write(out[1])
+
+        _demucs_separate(src, mixdown, write)
 
     ffmpeg_runner(
         build_resample_vocals_cmd(vocals_raw, vocals_16k),
@@ -180,48 +228,22 @@ def separate_instrumental(
     Unlike ``separate_audio`` (which feeds the translation pipeline and
     downmixes to mono at 16 kHz for Whisper), this keeps the background at its
     original sample rate and channel layout and writes it to ``out_path`` as a
-    WAV. The Demucs logic is duplicated on purpose so ``separate_audio`` stays
-    byte-for-byte unchanged. Returns ``out_path``.
+    WAV. Returns ``out_path``.
 
     ``audio_path`` must be a decoded stereo WAV at the model rate (44.1 kHz):
-    ``extract_music`` decodes it with ffmpeg first, since torchaudio's soundfile
-    backend cannot open video or web containers and htdemucs takes 2 channels.
+    ``extract_music`` decodes it with ffmpeg first, since soundfile cannot open
+    video or web containers and htdemucs takes 2 channels.
     """
     if log_cb is not None:
         log_cb("[music] Separating the instrumental with Demucs...")
 
-    import torch
-    import torchaudio
-    from demucs import pretrained
-    from demucs.apply import apply_model
+    import soundfile as sf
 
-    device = "cuda" if torch.cuda.is_available() else "cpu"
-    model = pretrained.get_model("htdemucs")
-    model.to(device)
-
-    waveform, sr = torchaudio.load(audio_path)
-    if waveform.shape[0] == 1:
-        waveform = waveform.repeat(2, 1)
-    waveform = waveform.to(device)
-
-    sources = None
-    try:
-        with torch.no_grad():
-            sources = apply_model(
-                model,
-                waveform.unsqueeze(0),
-                **demucs_apply_kwargs(apply_model, device),
-            )[0]
+    with sf.SoundFile(audio_path) as src, \
+            sf.SoundFile(out_path, "w", src.samplerate, 2, "PCM_16") as dst:
         # drums + bass + other, kept at full channel layout (no mono downmix).
-        background = sources[:3].sum(0).cpu()
-    finally:
-        del model, waveform
-        if sources is not None:
-            del sources
-        if device == "cuda":
-            torch.cuda.empty_cache()
-
-    torchaudio.save(out_path, background, sr)
+        _demucs_separate(src, lambda stems: stems[:3].sum(0),
+                         lambda out: dst.write(out.T))
 
     if log_cb is not None:
         log_cb(f"     -> Instrumental: {out_path}")
