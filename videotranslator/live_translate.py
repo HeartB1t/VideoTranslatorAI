@@ -13,7 +13,9 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 
 from videotranslator.platforms import loopback_ipv4
-from videotranslator.segments import join_sentences, translation_units
+from videotranslator.segments import (
+    join_sentences, restore_italian_accents, translation_units,
+)
 from videotranslator.translation import _marian_normalize_lang
 
 # Per-sentence hard timeouts (design 4.9).
@@ -352,7 +354,8 @@ class MarianLiveTranslator:
             for tokenizer, model, token in self._legs:
                 current = self._run_leg(tokenizer, model, token, current)
             done.append(current)
-        return join_sentences(done, tgt)
+        joined = join_sentences(done, tgt)
+        return restore_italian_accents(joined) if _marian_normalize_lang(tgt) == "it" else joined
 
     def translate(self, text: str, *, context=(), timeout_s: float = 5.0) -> Outcome:
         start = self._clock()

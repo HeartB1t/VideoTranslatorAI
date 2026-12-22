@@ -465,7 +465,7 @@ class EnginesMixin:
         # Step 2: daemon running?
         # Quick check first (cheap when daemon is already up - common on second runs).
         if _g._ollama_is_daemon_running(url, timeout=2.0):
-            self._log_async(f"[+] Ollama daemon gia' attivo su {url}\n")
+            self._log_async(f"[+] Ollama daemon già attivo su {url}\n")
         else:
             # If we just installed Ollama, the desktop app on Windows starts its
             # embedded daemon with a 5-10s delay. Wait for it before falling back

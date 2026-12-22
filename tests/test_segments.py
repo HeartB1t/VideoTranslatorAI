@@ -143,6 +143,30 @@ class SplitSentencesTests(unittest.TestCase):
         self.assertEqual(join_sentences(["A.", "B."], "ko"), "A. B.")
 
 
+class ItalianAccentTests(unittest.TestCase):
+    def test_final_apostrophes_become_accents(self):
+        from videotranslator.segments import restore_italian_accents as fix
+        for text, expected in (
+                ("E' vero, perche' no?", "È vero, perché no?"),
+                ("Sai cosa succedera' dopo?", "Sai cosa succederà dopo?"),
+                ("dell'universita' c'e' cosi'", "dell'università c'è così"),
+                ("e' un po' piu' lento, papa'", "è un po' più lento, papà"),
+                ("ne' io ne' te, ventitre' anni", "né io né te, ventitré anni"),
+                ("CITTA' e CAFFE'", "CITTÀ e CAFFÈ"),
+                ("lunedi\u2019 sara\u2019 qui", "lunedì sarà qui"),
+                ("sia un po 'improbabile", "sia un po' improbabile"),
+                ("gli anni '80 e' bello", "gli anni '80 è bello")):
+            self.assertEqual(fix(text), expected)
+
+    def test_elisions_truncations_and_quotes_stay(self):
+        from videotranslator.segments import restore_italian_accents as fix
+        for text in ("l'uomo dell'anno", "di' la tua, va' via, fa' presto",
+                     "dice 'ciao mondo' e poi", "dice 'ciao mondo.' e poi", "", "perché è così"):
+            self.assertEqual(fix(text), text)
+        self.assertEqual(fix("dice 'ciao mondo.' e poi e' tardi"),
+                         "dice 'ciao mondo.' e poi è tardi")
+
+
 if __name__ == "__main__":
     unittest.main()
 

@@ -11,7 +11,9 @@ from videotranslator.quality_flags import (
     add_quality_flag,
     compute_segment_quality_flags,
 )
-from videotranslator.segments import join_sentences, translation_units
+from videotranslator.segments import (
+    join_sentences, restore_italian_accents, translation_units,
+)
 
 # Google Translate (unofficial endpoint via deep-translator) throttles bursts
 # with HTTP 429. Pace the requests and retry transient errors with backoff.
@@ -156,6 +158,8 @@ def _translate_with_marian(segments: list[dict], src: str, target: str) -> list[
         remaining = iter(outputs)
         results = [join_sentences([next(remaining) for _ in seg_sentences], m_tgt)
                    for seg_sentences in sentences]
+        if m_tgt == "it":
+            results = [restore_italian_accents(text) for text in results]
 
         translated_segs = []
         for seg, tr in zip(segments, results):

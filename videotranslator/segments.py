@@ -203,6 +203,49 @@ def join_sentences(sentences: list[str], lang: str) -> str:
     return sep.join(s.strip() for s in sentences if s.strip())
 
 
+# Italian words of one syllable that take the accent ("e'" -> "è"). Longer words
+# always do; the other short ones are truncations ("po'", "di'", "fa'").
+_IT_SHORT_ACCENTED = frozenset(
+    "e si li la giu piu puo cio gia ne se".split())
+_IT_ACCENTS = str.maketrans("aeiouAEIOU", "àèìòùÀÈÌÒÙ")
+_IT_APOSTROPHE = re.compile(
+    r"(?P<word>[^\W\d_]+)['\u2019](?!\w)"             # an accent, or a closing quote
+    r"|(?<=[.,;:!?])(?P<close>['\u2019])(?!\w)"
+    r"|(?<!\w)['\u2018](?=[^\W\d_])")                  # an opening quote ('80 is not)
+_IT_ACUTE = re.compile(r"(?:.*ch|.*tr|n|s)e", re.IGNORECASE)
+
+
+def restore_italian_accents(text: str) -> str:
+    """Turn the final apostrophes MarianMT writes into accents: "perche'" -> "perché".
+
+    Its training data has many Italian texts typed that way. Truncations stay
+    ("un po'"), and so does an apostrophe that closes a quote ('ciao mondo').
+    """
+    text = re.sub(r"\b([Pp]o) (['\u2019])(?=\w)", r"\1\2 ", text)
+    quote_open = False
+
+    def fix(match: re.Match) -> str:
+        nonlocal quote_open
+        word = match["word"]
+        if word is None:
+            quote_open = match["close"] is None
+            return match[0]
+        if quote_open:
+            quote_open = False
+            return match[0]
+        if word[-1] not in "aeiouAEIOU":
+            return match[0]
+        syllables = re.findall(r"[aeiouàèéìòù]+", word.lower())
+        if len(syllables) < 2 and word.lower() not in _IT_SHORT_ACCENTED:
+            return match[0]
+        last = word[-1].translate(_IT_ACCENTS)
+        if _IT_ACUTE.fullmatch(word):
+            last = {"è": "é", "È": "É"}.get(last, last)
+        return word[:-1] + last
+
+    return _IT_APOSTROPHE.sub(fix, text)
+
+
 def split_on_punctuation(
     segments: list[dict],
     min_duration: float = 1.0,
