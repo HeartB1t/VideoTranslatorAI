@@ -433,6 +433,8 @@ class SettingsMixin:
         self._chk_diar.configure(text=self._s("opt_diarization"))
         self._lbl_hf_token.configure(text=self._s("label_hf_token"))
         self._lbl_hf_hint.configure(text=self._s("hint_hf_token"))
+        self._btn_hf_save.configure(text=self._s("btn_hf_token_save"))
+        self._btn_hf_remove.configure(text=self._s("btn_hf_token_remove"))
         self._lbl_section_hotwords.configure(text=self._s("section_hotwords"))
         self._lbl_hotwords.configure(text=self._s("label_hotwords"))
         self._lbl_hotwords_hint.configure(text=self._s("hint_hotwords"))

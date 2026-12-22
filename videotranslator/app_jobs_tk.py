@@ -588,9 +588,16 @@ class JobsMixin:
 
         poll()
 
-    def _persist_hf_token(self, event=None) -> None:
-        """Save the HF token when its field loses the focus or on Enter; an
-        emptied field removes the stored one.
+    def _remove_hf_token(self) -> None:
+        """The Remove button: empty the field and delete the stored token."""
+        self._hf_token_var.set("")
+        self._persist_hf_token()
+
+    def _persist_hf_token(self, event=None, confirm: bool = False) -> None:
+        """Save the HF token from the Save button, on Enter or when its field
+        loses the focus; an emptied field removes the stored one.
+
+        ``confirm`` (the button) answers even when the token is already saved.
 
         Same storage as at job start (``save_hf_token``: keyring, plaintext
         opt-in, or this session only). The confirmation never shows the token.
@@ -599,7 +606,8 @@ class JobsMixin:
                 and self._window_lost_focus()):
             return                       # another window: the user may not be done
         token = self._hf_token_var.get().strip()
-        if token == (getattr(self, "_hf_token_saved", None) or ""):
+        if (token == (getattr(self, "_hf_token_saved", None) or "")
+                and not (confirm and token)):
             return
         if not token:
             if _g.delete_hf_token():

@@ -129,6 +129,32 @@ class JobControlsTkTests(unittest.TestCase):
             self.assertEqual(app._lbl_hf_saved.cget("text"), "Hugging Face token saved.")
             self.assertNotIn(token, self._log_text(app))
 
+    def test_hf_token_buttons_save_and_remove(self):
+        token = "hf_test_token_value_123456"
+        with built_app({"ui_theme": "graphite", "ui_lang": "it"}) as (gui, app, _), \
+                mock.patch.object(gui, "save_hf_token", return_value="keyring") as save, \
+                mock.patch.object(gui, "delete_hf_token", return_value=True) as delete:
+            self.assertEqual([app._btn_hf_save.cget("text"), app._btn_hf_remove.cget("text")],
+                             ["Salva", "Rimuovi"])
+            app._hf_token_saved = ""
+            app._hf_token_var.set("")
+            app._btn_hf_save.invoke()                   # nothing to save, nothing to delete
+            app._btn_hf_remove.invoke()
+            save.assert_not_called()
+            delete.assert_not_called()
+            app._hf_token_var.set(token)
+            app._btn_hf_save.invoke()
+            self.assertEqual(app._lbl_hf_saved.cget("text"), "Token Hugging Face salvato.")
+            app._clear_hf_saved_label()
+            app._btn_hf_save.invoke()                   # already saved: it still answers
+            self.assertEqual(app._lbl_hf_saved.cget("text"), "Token Hugging Face salvato.")
+            save.assert_called_with(token)
+            app._btn_hf_remove.invoke()
+            delete.assert_called_once_with()
+            self.assertEqual(app._hf_token_var.get(), "")
+            self.assertEqual(app._lbl_hf_saved.cget("text"), "Token Hugging Face rimosso.")
+            self.assertNotIn(token, self._log_text(app))
+
     def test_a_token_saved_by_a_job_start_is_removed_when_the_field_is_emptied(self):
         # Tk buttons take no focus on click: the job start is the first save.
         with built_app({"ui_theme": "graphite", "ui_lang": "en"}) as (gui, app, _), \
@@ -143,7 +169,7 @@ class JobControlsTkTests(unittest.TestCase):
             delete.assert_called_once_with()
 
     def test_hf_token_confirmation_is_not_clipped(self):
-        for lang in ("de", "ru", "pl"):
+        for lang in ("de", "ru", "pl", "el"):
             with built_app({"ui_theme": "graphite", "ui_lang": lang}) as (gui, app, _):
                 self._show(app)
                 app._hf_row.master.pack(fill="x")            # open its section
@@ -163,6 +189,10 @@ class JobControlsTkTests(unittest.TestCase):
                         right = label.winfo_rootx() + label.winfo_width()
                         column = app._right_canvas
                         self.assertLessEqual(right, column.winfo_rootx() + column.winfo_width())
+                        button = app._btn_hf_remove
+                        self.assertTrue(button.winfo_ismapped())
+                        self.assertLessEqual(button.winfo_rootx() + button.winfo_width(),
+                                             column.winfo_rootx() + column.winfo_width())
 
     def test_rejected_paths_stay_in_the_field_with_a_visible_reason(self):
         with tempfile.TemporaryDirectory() as tmp, \

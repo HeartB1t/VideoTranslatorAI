@@ -563,6 +563,15 @@ class BuildMixin:
         # Saved as soon as it is entered, not only when a job starts.
         for sequence in ("<FocusOut>", "<Return>", "<KP_Enter>"):
             self._hf_token_entry.bind(sequence, self._persist_hf_token, add="+")
+        _hf_buttons = _g.tk.Frame(self._hf_row, bg=_g.SURFACE)
+        _hf_buttons.pack(anchor="w", pady=(4, 0))
+        wrap, self._btn_hf_save = self._flat_btn(
+            _hf_buttons, text=self._s("btn_hf_token_save"),
+            command=lambda: self._persist_hf_token(confirm=True))
+        wrap.pack(side="left")
+        wrap, self._btn_hf_remove = self._flat_btn(
+            _hf_buttons, text=self._s("btn_hf_token_remove"), command=self._remove_hf_token)
+        wrap.pack(side="left", padx=(6, 0))
         self._lbl_hf_saved = _g.tk.Label(
             self._hf_row, text="", bg=_g.SURFACE, fg=_g.FG2, font="VT.Small",
             wraplength=_g._HINT_WRAP, justify="left")
