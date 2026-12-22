@@ -165,8 +165,8 @@ class WindowsInstallerStaticTests(unittest.TestCase):
     def test_profiles_are_required_and_copied_for_later_repair(self):
         body = self.flat[self.flat.index('\n:step_copy_files\n'):
                          self.flat.index('\n:step_install_deps\n')]
-        for profile in ('core', 'optional', 'gpu-cu124', 'player'):
-            self.assertIn(f'{profile}.txt', body)
+        for profile in ('core', 'optional', 'gpu-cu124', 'wav2lip', 'player'):
+            self.assertEqual(body.count(f' {profile}.txt') + body.count(f'({profile}.txt'), 2)
         self.assertIn('if not exist "%SCRIPT_DIR%requirements\\%%F"', body)
         self.assertLess(body.index('if not exist "%SCRIPT_DIR%requirements\\%%F"'), body.index('os.path.samefile'))
         self.assertIn('copy /Y "%SCRIPT_DIR%requirements\\%%F" "%INSTALL_DIR%\\requirements\\%%F"', body)

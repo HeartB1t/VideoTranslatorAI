@@ -41,6 +41,17 @@ class HeavySmokeTests(unittest.TestCase):
         self.assertEqual(missing_wav2lip_base_packages(), [])
         self.assertEqual(missing_wav2lip_face_packages(), [])
 
+    def test_pyannote_loads_a_public_model_with_the_installed_libraries(self):
+        # The diarization pipeline is gated; its embedding model is not, and it
+        # goes through the same download and checkpoint loading code.
+        from pyannote.audio import Model
+        from videotranslator.diarization import _pyannote_loading
+
+        with _pyannote_loading():
+            model = Model.from_pretrained("pyannote/wespeaker-voxceleb-resnet34-LM",
+                                          use_auth_token=None)
+        self.assertEqual(model.audio.sample_rate, 16000)
+
     def test_whisper_tiny_transcribes_synthetic_speech(self):
         if shutil.which("espeak") is None:
             self.skipTest("espeak not found")

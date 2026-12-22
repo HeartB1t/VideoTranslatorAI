@@ -39,6 +39,7 @@ set "SCRIPT_DIR=%~dp0"
 set "CORE_REQUIREMENTS=%INSTALL_DIR%\requirements\core.txt"
 set "OPTIONAL_REQUIREMENTS=%INSTALL_DIR%\requirements\optional.txt"
 set "GPU_REQUIREMENTS=%INSTALL_DIR%\requirements\gpu-cu124.txt"
+set "WAV2LIP_REQUIREMENTS=%INSTALL_DIR%\requirements\wav2lip.txt"
 set "PLAYER_REQUIREMENTS=%INSTALL_DIR%\requirements\player.txt"
 :: A new release is unpacked here before the hand-over. Program Files, never
 :: %TEMP%: only administrators can write it, so a non-elevated process cannot
@@ -973,7 +974,7 @@ goto :eof
 echo.
 :: Refuse an incomplete source before changing the installed files, including
 :: when repair runs directly from the installation folder.
-for %%F in (core.txt optional.txt gpu-cu124.txt player.txt) do (
+for %%F in (core.txt optional.txt gpu-cu124.txt wav2lip.txt player.txt) do (
     if not exist "%SCRIPT_DIR%requirements\%%F" (
         echo  [ERROR] Missing %%F. Extract the complete release archive before running setup.
         call :logfile "Step 2/6 copy files: missing dependency profile %%F"
@@ -999,7 +1000,7 @@ if not exist "%INSTALL_DIR%\requirements" (
     call :logfile "Step 2/6 copy files: dependency profile folder not created"
     exit /b 1
 )
-for %%F in (core.txt optional.txt gpu-cu124.txt player.txt) do (
+for %%F in (core.txt optional.txt gpu-cu124.txt wav2lip.txt player.txt) do (
     copy /Y "%SCRIPT_DIR%requirements\%%F" "%INSTALL_DIR%\requirements\%%F" >nul
     if errorlevel 1 (
         echo  [ERROR] Could not copy dependency profile %%F.
@@ -1357,7 +1358,8 @@ if defined _DLIB_OK (
 :: basicsr 1.4.2 -- abandoned 2022, fails to build on Python 3.13 with
 :: KeyError '__version__' (PEP 667 broke its setup.py exec/locals pattern).
 :: new-basicsr installs the SAME 'basicsr' module so all imports stay valid.
-"%PYTHON_EXE%" -m pip install -c "%CORE_REQUIREMENTS%" -c "%OPTIONAL_REQUIREMENTS%" -c "%GPU_REQUIREMENTS%" new-basicsr facexlib --quiet
+:: wav2lip.txt keeps OpenCV below 5, which has no cv2.CascadeClassifier.
+"%PYTHON_EXE%" -m pip install -c "%CORE_REQUIREMENTS%" -c "%OPTIONAL_REQUIREMENTS%" -c "%GPU_REQUIREMENTS%" -c "%WAV2LIP_REQUIREMENTS%" opencv-python new-basicsr facexlib --quiet
 :: NB: parens inside `echo` inside an `if () else ()` block prematurely
 :: close the else branch in cmd's parser. Use ^( ^) to escape, or drop them.
 if errorlevel 1 (

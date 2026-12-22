@@ -291,7 +291,7 @@ def relaunch_on_unsupported_python(command: Sequence[str], *,
 
 
 CONSTRAINT_PROFILES = ("requirements/core.txt", "requirements/optional.txt",
-                       "requirements/gpu-cu124.txt")
+                       "requirements/wav2lip.txt", "requirements/gpu-cu124.txt")
 APP_DIR = Path(__file__).resolve().parents[1]
 
 

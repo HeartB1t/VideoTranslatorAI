@@ -253,6 +253,38 @@ class PipelineRunnerTests(unittest.TestCase):
             save_subtitles.assert_not_called()
             mux_video.assert_called_once()
 
+    def test_a_face_check_that_cannot_run_keeps_the_finished_dub(self):
+        # Field bug: OpenCV 5 has no CascadeClassifier, and the AttributeError
+        # killed the job after the dubbed video was already written.
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            video_path = os.path.join(tmp_dir, "input.mp4")
+            output_path = os.path.join(tmp_dir, "out.mp4")
+            Path(video_path).write_bytes(b"fake")
+            runtime = dataclasses.replace(
+                _subs_only_runtime(tmp_dir),
+                generate_tts=lambda *_args, **_kwargs: _write_audio(tmp_dir, ["tts.wav"]),
+                build_dubbed_track=lambda *_args, **_kwargs: "dubbed.wav",
+                has_enough_faces=mock.Mock(side_effect=AttributeError("no CascadeClassifier")),
+            )
+            with (
+                mock.patch("videotranslator.pipeline_runner.get_duration", return_value=1.0),
+                mock.patch("videotranslator.pipeline_runner.mux_video") as mux_video,
+                mock.patch("builtins.print") as log,
+            ):
+                result = translate_video(
+                    video_path, output=output_path, lang_target="it", no_demucs=True,
+                    use_lipsync=True, difficulty_profile_enabled=False, runtime=runtime,
+                    segments_override=[
+                        {"start": 0.0, "end": 1.0, "text_src": "hello", "text_tgt": "ciao"}
+                    ],
+                )
+        self.assertEqual(result["video"], output_path)
+        runtime.has_enough_faces.assert_called_once()
+        mux_video.assert_called_once()
+        lines = [str(call.args[0]) for call in log.call_args_list if call.args]
+        self.assertTrue(any("no CascadeClassifier" in line and "keeping video without lip sync" in line
+                            for line in lines), lines)
+
     def test_default_output_goes_to_the_configured_output_dir(self):
         with tempfile.TemporaryDirectory() as tmp_dir:
             video_path = os.path.join(tmp_dir, "input.mp4")

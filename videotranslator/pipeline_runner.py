@@ -523,9 +523,16 @@ def translate_video(
             # recordings, voice-over animations). The pre-check samples 15
             # frames in ~1s and skips Wav2Lip cleanly when no face is present.
             _face_dir = os.path.join(tmp_dir, "_face_check")
-            _has_face, _face_ratio, _face_n, _face_total = _has_enough_faces(
-                video_in, _face_dir
-            )
+            try:
+                _has_face, _face_ratio, _face_n, _face_total = _has_enough_faces(
+                    video_in, _face_dir
+                )
+            except Exception as e:
+                # The dub is already written: a broken check must not lose it.
+                print(f"     ! Lip sync skipped: the face check could not run "
+                      f"({e.__class__.__name__}: {e}), keeping video without lip sync.", flush=True)
+                use_lipsync = False
+        if use_lipsync:
             if not _has_face:
                 print(
                     f"     [face-check] {_face_n}/{_face_total} sampled frames "

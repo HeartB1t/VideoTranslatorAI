@@ -158,6 +158,18 @@ class LegacyWav2LipBridgeTests(unittest.TestCase):
         base_stack.assert_called_once_with()
         face_stack.assert_not_called()
 
+    def test_the_face_check_runs_after_opencv_is_provided(self):
+        # The check itself needs OpenCV, so installing it later in apply_lipsync is too late.
+        calls = mock.Mock()
+        calls.check.return_value = (True, 1.0, 15, 15)
+        with (
+            mock.patch.object(legacy, "_install_wav2lip_base_stack", calls.install),
+            mock.patch.object(legacy, "_has_enough_faces", calls.check),
+        ):
+            result = legacy._build_pipeline_runtime().has_enough_faces("in.mp4", "frames")
+        self.assertEqual(result, (True, 1.0, 15, 15))
+        self.assertEqual(calls.mock_calls, [mock.call.install(), mock.call.check("in.mp4", "frames")])
+
     def test_apply_lipsync_runs_subprocess_in_work_dir(self):
         with tempfile.TemporaryDirectory() as tmp_str:
             tmp = Path(tmp_str)

@@ -8,6 +8,7 @@ These helpers keep that readiness check testable without invoking pip.
 from __future__ import annotations
 
 import importlib.util
+import re
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -37,10 +38,11 @@ class RuntimeRequirement:
     module: str
     pip_name: str
     description: str = ""
+    below_major: int | None = None      # an installed copy from this major on is unsuitable
 
 
 WAV2LIP_BASE_REQUIREMENTS: tuple[RuntimeRequirement, ...] = (
-    RuntimeRequirement("cv2", "opencv-python", "OpenCV runtime"),
+    RuntimeRequirement("cv2", "opencv-python<5", "OpenCV runtime", below_major=5),
     RuntimeRequirement("librosa", "librosa", "audio feature extraction"),
     RuntimeRequirement("tqdm", "tqdm", "progress reporting"),
 )
@@ -63,6 +65,34 @@ def module_present(
         return False
 
 
+def _installed_major(module: str, find_spec: FindSpec) -> int | None:
+    """Major version in the package's own version.py (cv2 has one), else None.
+
+    Read as text: importing the module here would keep the old copy loaded
+    after pip has replaced it.
+    """
+    try:
+        origin = getattr(find_spec(module), "origin", None)
+        text = Path(origin).with_name("version.py").read_text(encoding="utf-8")
+    except (ImportError, AttributeError, TypeError, ValueError, OSError):
+        return None
+    match = re.search(r"""version\s*=\s*["'](\d+)\.""", text)
+    return int(match.group(1)) if match else None
+
+
+def requirement_satisfied(
+    requirement: RuntimeRequirement,
+    *,
+    find_spec: FindSpec = importlib.util.find_spec,
+) -> bool:
+    if not module_present(requirement.module, find_spec=find_spec):
+        return False
+    if requirement.below_major is None:
+        return True
+    major = _installed_major(requirement.module, find_spec)
+    return major is None or major < requirement.below_major
+
+
 def missing_runtime_packages(
     requirements: Sequence[RuntimeRequirement],
     *,
@@ -70,7 +100,7 @@ def missing_runtime_packages(
 ) -> list[str]:
     missing: list[str] = []
     for requirement in requirements:
-        if not module_present(requirement.module, find_spec=find_spec):
+        if not requirement_satisfied(requirement, find_spec=find_spec):
             missing.append(requirement.pip_name)
     return missing
 

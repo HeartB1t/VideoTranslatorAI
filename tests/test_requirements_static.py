@@ -36,7 +36,7 @@ class RequirementsStaticTests(unittest.TestCase):
     def test_dev_requirements_match_ci_lightweight_dependencies(self):
         lines = set(_requirement_lines(ROOT / "requirements/dev.txt"))
 
-        self.assertIn("opencv-python-headless", lines)
+        self.assertIn("opencv-python-headless<5", lines)
         self.assertIn("numpy>=2.0,<2.4", lines)
         self.assertIn("soundfile", lines)
         # The CI "validate package metadata" step runs pip with
@@ -72,6 +72,35 @@ class RequirementsStaticTests(unittest.TestCase):
 
         self.assertIn("edge-tts>=7.3.1", core)
         self.assertIn("edge-tts>=7.3.1", project["project"]["dependencies"])
+
+    def test_opencv_stays_below_5_everywhere_it_is_installed(self):
+        # OpenCV 5 removed cv2.CascadeClassifier (face_detector.py). facexlib and
+        # new-basicsr ask for opencv-python without a ceiling, so every way of
+        # installing the lip sync stack needs its own.
+        from videotranslator import system_packages, wav2lip_runtime
+
+        project = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+        extras = project["project"]["optional-dependencies"]
+        self.assertIn("opencv-python<5", _requirement_lines(ROOT / "requirements/wav2lip.txt"))
+        self.assertIn("opencv-python<5", extras["wav2lip"])
+        self.assertIn("opencv-python-headless<5", extras["dev"])
+        cv2 = next(req for req in wav2lip_runtime.WAV2LIP_BASE_REQUIREMENTS if req.module == "cv2")
+        self.assertEqual((cv2.pip_name, cv2.below_major), ("opencv-python<5", 5))
+        self.assertIn("requirements/wav2lip.txt", system_packages.CONSTRAINT_PROFILES)
+        bat = (ROOT / "setup_windows.bat").read_text(encoding="utf-8")
+        self.assertIn('set "WAV2LIP_REQUIREMENTS=%INSTALL_DIR%\\requirements\\wav2lip.txt"', bat)
+        line = next(line for line in bat.splitlines()
+                    if line.startswith('"%PYTHON_EXE%"') and " facexlib " in line)
+        self.assertIn('-c "%WAV2LIP_REQUIREMENTS%" opencv-python ', line)
+
+    def test_diarization_versions_are_the_ones_the_code_adapts_to(self):
+        # diarization.py adapts pyannote 3.x to transformers 5 (huggingface_hub 1.x).
+        optional = _requirement_lines(ROOT / "requirements/optional.txt")
+        project = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+        for pin in ("pyannote.audio>=3.1,<4.0", "transformers>=4.40.0,<5.1"):
+            with self.subTest(pin=pin):
+                self.assertIn(pin, optional)
+                self.assertIn(pin, project["project"]["optional-dependencies"]["optional"])
 
     def test_player_profile_pins_python_mpv_everywhere_the_same(self):
         from videotranslator.libmpv_runtime import PYTHON_MPV_REQUIREMENT
