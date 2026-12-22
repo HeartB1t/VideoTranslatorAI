@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import argparse
+import dataclasses
 import os
 import sys
+import tempfile
 from pathlib import Path
 from collections.abc import Callable, Sequence
 from typing import Any
@@ -252,6 +254,29 @@ def _run_extract_audio(args: argparse.Namespace, files: Sequence[str], legacy) -
     return failed
 
 
+def _translate_url(job, legacy) -> bool:
+    """Download ``job.video_in`` (a URL) and translate the local copy; False on failure.
+
+    Same steps and output name (yt_<random>_<lang>) as the GUI. Any failure is
+    reported, not raised, so the other inputs of a batch still run.
+    """
+    from videotranslator.pipeline import run_translation_job
+
+    url = job.video_in
+    try:
+        with tempfile.TemporaryDirectory(prefix="ytdl_", ignore_cleanup_errors=True) as tmp:
+            downloaded = legacy.download_youtube(url, tmp)
+            fd, video_in = tempfile.mkstemp(suffix=".mp4", prefix="yt_", dir=tmp)
+            os.close(fd)
+            os.replace(downloaded, video_in)
+            run_translation_job(dataclasses.replace(job, video_in=video_in),
+                                runner=legacy.translate_video)
+    except Exception as exc:  # noqa: BLE001
+        print(f"[!] Translation failed for {url}: {type(exc).__name__}: {exc}", flush=True)
+        return False
+    return True
+
+
 def _cli(argv: Sequence[str] | None = None) -> None:
     """Full CLI implementation (extracted from the legacy monolith)."""
     import video_translator_gui as legacy
@@ -345,9 +370,9 @@ def _cli(argv: Sequence[str] | None = None) -> None:
         print(f"[!] Hotwords config error: {exc}", flush=True)
         sys.exit(2)
 
+    failed = 0
     for f in files:
-        # A URL is downloaded by the pipeline, like --extract-audio and the GUI;
-        # only a local path that does not exist is a "file not found".
+        # Only a local path that does not exist is a "file not found".
         if not is_probable_url(f) and not os.path.exists(f):
             print(f"[!] File not found: {f}")
             continue
@@ -395,11 +420,17 @@ def _cli(argv: Sequence[str] | None = None) -> None:
             voicebox_engine=(args.voicebox_engine or cfg_cli.get("voicebox_engine")
                              or "chatterbox"),
         )
+        if is_probable_url(f):
+            # translate_video only reads local files.
+            failed += not _translate_url(job, legacy)
+            continue
         try:
             run_translation_job(job, runner=legacy.translate_video)
         except (TranslationUnavailableError, TtsUnavailableError) as exc:
             print(f"[!] {exc}", flush=True)
             sys.exit(1)
+    if failed:
+        sys.exit(1)
 
 
 def main(argv: Sequence[str] | None = None) -> int | None:

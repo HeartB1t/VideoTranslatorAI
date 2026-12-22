@@ -209,30 +209,88 @@ class CliSmokeTests(unittest.TestCase):
         self.assertIsNone(calls[1][2]["out_file"])
         self.assertIn("-o/--output ignored for multiple inputs", out)
 
-    def test_translate_accepts_a_url_input_without_existence_check(self):
-        # Field bug (collaudo 2026-10-22, Linux+Windows): the translate path
-        # checked only os.path.exists, so a YouTube URL was rejected with
-        # "File not found" although --extract-audio and the GUI accept URLs.
-        # The pipeline downloads a URL source, so the CLI must let it through.
+    def _run_translate(self, argv, config=None, download_errors=None,
+                       translate_error=None):
+        """Run the CLI translate branch and return (translate_video kwargs of
+        each call, download folders, exit code, stdout). Like the real ones,
+        the fake translate_video refuses a path that does not exist and the
+        fake download writes a file named after the title."""
         import video_translator_gui as legacy
         from videotranslator.cli import _cli
 
-        captured = {}
+        calls, folders = [], []
+
+        def fake_download(url, out_dir):
+            folders.append(out_dir)
+            if url in (download_errors or {}):
+                raise download_errors[url]
+            path = Path(out_dir) / "Some_title.webm"
+            path.write_bytes(url.encode())
+            return str(path)
 
         def fake_translate(**kwargs):
-            captured.update(kwargs)
+            if not Path(kwargs["video_in"]).exists():
+                raise FileNotFoundError(f"Video not found: {kwargs['video_in']}")
+            calls.append({**kwargs, "content": Path(kwargs["video_in"]).read_bytes()})
+            if translate_error is not None:
+                raise translate_error
             return {"video": "/tmp/out.mp4", "segments": []}
 
-        url = "https://youtu.be/abc"
         out = io.StringIO()
         with mock.patch.object(legacy, "check_dependencies", return_value=([], [])), \
-                mock.patch.object(legacy, "load_config", return_value={}), \
+                mock.patch.object(legacy, "load_config", return_value=config or {}), \
                 mock.patch.object(legacy, "load_hf_token", return_value=""), \
+                mock.patch.object(legacy, "download_youtube", side_effect=fake_download), \
                 mock.patch.object(legacy, "translate_video", side_effect=fake_translate), \
                 contextlib.redirect_stdout(out):
-            _cli([url, "--lang-target", "it"])
-        self.assertNotIn("File not found", out.getvalue())
-        self.assertEqual(captured.get("video_in"), url)
+            try:
+                _cli([*argv, "--lang-target", "it"])
+                code = 0
+            except SystemExit as exc:
+                code = exc.code
+        return calls, folders, code, out.getvalue()
+
+    def test_translate_downloads_a_url_before_the_pipeline(self):
+        # Field bug (2026-12-21): the URL itself reached translate_video, which
+        # only reads local files ("Video not found: https://..."). The old test
+        # replaced translate_video with a fake that accepted anything.
+        url = "https://youtu.be/abc"
+        calls, folders, code, out = self._run_translate([url], {"output_dir": "/cfg/out"})
+        self.assertEqual(code, 0)
+        self.assertNotIn("not found", out)
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(calls[0]["content"], url.encode())
+        # The output goes where a local file's would, never in the temp folder.
+        self.assertIsNone(calls[0]["output"])
+        self.assertEqual(calls[0]["output_dir"], "/cfg/out")
+        # Output names come from this one: yt_<random>, as in the GUI.
+        self.assertRegex(Path(calls[0]["video_in"]).name, r"^yt_.+\.mp4$")
+        self.assertFalse(Path(folders[0]).exists())
+
+    def test_translate_url_honours_the_output_file(self):
+        calls, _folders, code, _out = self._run_translate(
+            ["https://youtu.be/abc", "-o", "/data/dub.mp4"])
+        self.assertEqual(code, 0)
+        self.assertEqual(calls[0]["output"], "/data/dub.mp4")
+
+    def test_translate_batch_goes_on_after_a_url_that_fails(self):
+        gone, good = "https://youtu.be/gone", "https://youtu.be/good"
+        with tempfile.NamedTemporaryFile(suffix=".mp4") as video:
+            calls, folders, code, out = self._run_translate(
+                ["--batch", gone, good, video.name],
+                download_errors={gone: Exception("ERROR: Video unavailable")})
+        self.assertEqual([call["content"] for call in calls], [good.encode(), b""])
+        self.assertEqual(code, 1)
+        self.assertIn(f"Translation failed for {gone}: Exception: ERROR: Video unavailable", out)
+        self.assertEqual([f for f in folders if Path(f).exists()], [])
+
+    def test_translate_url_removes_the_download_when_the_pipeline_fails(self):
+        calls, folders, code, out = self._run_translate(
+            ["https://youtu.be/abc"], translate_error=RuntimeError("no speech"))
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(code, 1)
+        self.assertIn("RuntimeError: no speech", out)
+        self.assertFalse(Path(folders[0]).exists())
 
     def test_extract_audio_skips_a_missing_local_file_and_exits_non_zero(self):
         # Nothing was produced: a script must not read the run as a success.
