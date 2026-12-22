@@ -47,6 +47,24 @@ def _seg(seg_id, start, end, *, tgt=None, italic=False, src="hello"):
     return LiveSegment(seg_id, 0, start, end, src, text_tgt=tgt, italic=italic)
 
 
+class WaitingLinesTests(unittest.TestCase):
+    def test_many_waiting_lines_do_not_scan_each_other_every_tick(self):
+        s = _dub_sched()
+        for i in range(300):
+            seg = _seg(i, 100.0 + 4 * i, 103.0 + 4 * i, tgt="ciao")
+            seg.dub_ok = True
+            s.upsert(seg)
+        for action in s.tick(0.0, mono=0.0, voice_state="idle"):
+            if isinstance(action, RequestTts):
+                s.retry_later(action.seg_id, 0, delay_s=1000.0)
+        s._max_in_flight = 0                    # the others wait too
+        scans = []
+        slot_end = s._slot_end
+        s._slot_end = lambda seg: scans.append(seg) or slot_end(seg)
+        s.tick(0.1, mono=0.1, voice_state="idle")
+        self.assertEqual(scans, [])
+
+
 class WrapCaptionTests(unittest.TestCase):
     def test_short_text_is_one_line(self):
         self.assertEqual(wrap_caption("hello world"), ["hello world"])

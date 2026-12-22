@@ -1958,8 +1958,25 @@ class LiveSessionDubTests(unittest.TestCase):
             self.assertEqual(sess._scheduler.ready_until(1.0), 62.0)
             self.assertTrue(sess._scheduler.startup_ready)
 
+    def test_the_fallback_voice_pauses_as_briefly_as_the_first(self):
+        from videotranslator import live_session
+        with tempfile.TemporaryDirectory() as tmp:
+            settings = normalize_live_settings({"live_dub_enabled": True})
+            cfg = build_live_config(
+                {"source": "/v.mp4", "lang_target": "it", "voice": "it-IT-X",
+                 "tts_opts": {"engine": "elevenlabs", "api_key": "k", "voice_id": "v",
+                              "model_id": "m"}},
+                settings=settings, cache_dir=Path(tmp), now=1.0)
+            synth = live_session.build_live_factories(cfg, log=lambda _m: None).tts(
+                out_dir=Path(tmp), breaker=live_session._voice_breaker(),
+                thread_factory=threading.Thread, clock=time.monotonic)
+            fallback = synth._make_fallback()
+            self.assertEqual((fallback._breaker._base_cooldown,
+                              fallback._breaker._max_cooldown), (15.0, 30.0))
+
     def test_a_line_that_always_fails_is_not_asked_forever(self):
         for reason, asked in (("error: NoAudioReceived", 4), ("elevenlabs_timeout", 2),
+                              ("elevenlabs_unavailable", 4),
                               ("empty", 1)):
             with self.subTest(reason), tempfile.TemporaryDirectory() as tmp:
                 sess, _v, _voice, synth, _view = _dub_session(tmp, media=1.0)

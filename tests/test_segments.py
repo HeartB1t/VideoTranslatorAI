@@ -152,6 +152,9 @@ class ItalianAccentTests(unittest.TestCase):
                 ("dell'universita' c'e' cosi'", "dell'università c'è così"),
                 ("e' un po' piu' lento, papa'", "è un po' più lento, papà"),
                 ("ne' io ne' te, ventitre' anni", "né io né te, ventitré anni"),
+                ("cioe' domani", "cioè domani"),
+                ("'Non e' vero' disse", "'Non è vero' disse"),
+                ("nel '68 e' nato", "nel '68 è nato"),
                 ("CITTA' e CAFFE'", "CITTÀ e CAFFÈ"),
                 ("lunedi\u2019 sara\u2019 qui", "lunedì sarà qui"),
                 ("sia un po 'improbabile", "sia un po' improbabile"),
@@ -161,7 +164,9 @@ class ItalianAccentTests(unittest.TestCase):
     def test_elisions_truncations_and_quotes_stay(self):
         from videotranslator.segments import restore_italian_accents as fix
         for text in ("l'uomo dell'anno", "di' la tua, va' via, fa' presto",
-                     "dice 'ciao mondo' e poi", "dice 'ciao mondo.' e poi", "", "perché è così"):
+                     "dice 'ciao mondo' e poi", "dice 'ciao mondo.' e poi", "",
+                     "visto '2001: Odissea nello spazio' ieri",
+                     "'...andiamo a casa' disse", "perché è così"):
             self.assertEqual(fix(text), text)
         self.assertEqual(fix("dice 'ciao mondo.' e poi e' tardi"),
                          "dice 'ciao mondo.' e poi è tardi")

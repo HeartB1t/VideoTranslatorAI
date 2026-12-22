@@ -106,6 +106,12 @@ class LiveFactories:
     timeouts: Any | None = None
 
 
+def _voice_breaker() -> CircuitBreaker:
+    """The breaker of a TTS: one probe every 15-30 s is gentle enough, and the
+    voice comes back soon after a long outage."""
+    return CircuitBreaker(cooldown_s=15.0, max_cooldown_s=30.0)
+
+
 def build_live_factories(cfg: LiveConfig,
                          *, log: Callable[[str], None] = lambda _m: None) -> LiveFactories:
     """Assemble the real heavy components for a live FILE session (design 4.7-4.9).
@@ -151,9 +157,8 @@ def build_live_factories(cfg: LiveConfig,
             av_module = None
 
         def make_edge():
-            from .live_health import CircuitBreaker
             return EdgeClipSynth(
-                cfg.voice, out_dir, breaker=breaker if not opts else CircuitBreaker(),
+                cfg.voice, out_dir, breaker=breaker if not opts else _voice_breaker(),
                 av_module=av_module, thread_factory=thread_factory, clock=clock)
 
         opts = cfg.tts_opts if cfg.tts_opts.get("engine") == "elevenlabs" else {}
@@ -519,9 +524,7 @@ class LiveSession:
         try:
             synth = self._factories.tts(
                 out_dir=self._cfg.session_dir / "clips",
-                # One probe every 15-30 s is gentle enough, and the voice comes
-                # back soon after a long outage.
-                breaker=CircuitBreaker(cooldown_s=15.0, max_cooldown_s=30.0),
+                breaker=_voice_breaker(),
                 thread_factory=self._thread_factory, clock=self._clock)
             if synth is None:
                 self._disable_dub(None)
@@ -925,8 +928,8 @@ class LiveSession:
         """Queue again a voice line the TTS refused (reason None) or failed.
 
         Not for a failure that would only repeat (nothing to say, an account
-        problem, a full disk). ElevenLabs gets one retry: a timed-out request
-        may have been billed.
+        problem, a full disk). An ElevenLabs request that may have been billed
+        (a timeout) gets one retry only.
         """
         if self._synth is None or getattr(self._synth, "fatal", None):
             return False
@@ -937,7 +940,8 @@ class LiveSession:
         else:
             queued = self._scheduler.retry_later(
                 seg_id, gen, delay_s=5.0,
-                max_failures=2 if reason.startswith("elevenlabs_") else 4)
+                max_failures=(2 if reason.startswith("elevenlabs_")
+                              and reason != "elevenlabs_unavailable" else 4))
             if queued and not self._tts_outage:
                 self._tts_outage = True
                 self._log("live: the voice service does not answer, the next voice "

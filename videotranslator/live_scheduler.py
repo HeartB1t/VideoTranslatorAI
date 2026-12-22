@@ -481,6 +481,8 @@ class DubScheduler:
             return now - seg.start <= self._max_live_lag
         if now >= seg.end + self._overhang:
             return False        # the slot never extends past end + overhang: no scan
+        if now < seg.start:
+            return True         # nor ends before its start: no scan per waiting line
         return now < self._slot_end(seg)
 
     def _re_armable(self, seg: LiveSegment, now: float | None) -> bool:

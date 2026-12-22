@@ -206,12 +206,12 @@ def join_sentences(sentences: list[str], lang: str) -> str:
 # Italian words of one syllable that take the accent ("e'" -> "è"). Longer words
 # always do; the other short ones are truncations ("po'", "di'", "fa'").
 _IT_SHORT_ACCENTED = frozenset(
-    "e si li la giu piu puo cio gia ne se".split())
+    "e si li la giu piu puo cio gia ne se cioe".split())
 _IT_ACCENTS = str.maketrans("aeiouAEIOU", "àèìòùÀÈÌÒÙ")
 _IT_APOSTROPHE = re.compile(
     r"(?P<word>[^\W\d_]+)['\u2019](?!\w)"             # an accent, or a closing quote
     r"|(?<=[.,;:!?])(?P<close>['\u2019])(?!\w)"
-    r"|(?<!\w)['\u2018](?=[^\W\d_])")                  # an opening quote ('80 is not)
+    r"|(?<!\w)['\u2018](?=\S)(?!.\d\d\b)")            # an opening quote ('80 is not)
 _IT_ACUTE = re.compile(r"(?:.*ch|.*tr|n|s)e", re.IGNORECASE)
 
 
@@ -230,7 +230,7 @@ def restore_italian_accents(text: str) -> str:
         if word is None:
             quote_open = match["close"] is None
             return match[0]
-        if quote_open:
+        if quote_open and word.lower() not in _IT_SHORT_ACCENTED:
             quote_open = False
             return match[0]
         if word[-1] not in "aeiouAEIOU":
