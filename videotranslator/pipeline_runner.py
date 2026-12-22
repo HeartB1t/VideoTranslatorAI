@@ -16,8 +16,16 @@ from typing import Any
 
 from videotranslator.output_media import get_duration, mux_video, save_subtitles
 from videotranslator.platforms import APP_OUTPUT_DIR_NAME
+from videotranslator.tts_audio import TtsUnavailableError, has_usable_audio
 
 DEFAULT_LANG = "it"
+
+
+def _voiced_share(segments: list[dict], tts_files: list[str]) -> float:
+    """Share of the segments with words to speak that have usable audio (1.0 if none has)."""
+    voiced = [has_usable_audio(path) for seg, path in zip(segments, tts_files)
+              if any(ch.isalnum() for ch in seg.get("text_tgt") or "")]
+    return sum(voiced) / len(voiced) if voiced else 1.0
 
 
 @dataclass(frozen=True)
@@ -482,8 +490,20 @@ def translate_video(
             except Exception as e:
                 print(f"     ! XTTS failed ({e}), falling back to Edge-TTS.", flush=True)
                 tts_files = None
+        # XTTS swallows per-segment errors: a list of paths is not yet a voice.
+        if tts_files is not None and _voiced_share(segments, tts_files) < 0.5:
+            print(f"     ! {tts_engine} left most sentences without audio, "
+                  "falling back to Edge-TTS.", flush=True)
+            tts_files = None
         if tts_files is None:
             tts_files = generate_tts(segments, voice, tmp_dir, rate=tts_rate)
+            if _voiced_share(segments, tts_files) == 0:
+                kept = f" The subtitles were kept: {srt_path}." if srt_path else ""
+                raise TtsUnavailableError(
+                    "The voice could not be generated: no segment has any audio, so no "
+                    f"video was created.{kept} Check the internet connection or choose "
+                    "another voice engine."
+                )
         duration  = get_duration(video_in)
         track     = build_dubbed_track(
             segments, tts_files, bg_path, duration, tmp_dir,
@@ -503,9 +523,16 @@ def translate_video(
             # recordings, voice-over animations). The pre-check samples 15
             # frames in ~1s and skips Wav2Lip cleanly when no face is present.
             _face_dir = os.path.join(tmp_dir, "_face_check")
-            _has_face, _face_ratio, _face_n, _face_total = _has_enough_faces(
-                video_in, _face_dir
-            )
+            try:
+                _has_face, _face_ratio, _face_n, _face_total = _has_enough_faces(
+                    video_in, _face_dir
+                )
+            except Exception as e:
+                # The dub is already written: a broken check must not lose it.
+                print(f"     ! Lip sync skipped: the face check could not run "
+                      f"({e.__class__.__name__}: {e}), keeping video without lip sync.", flush=True)
+                use_lipsync = False
+        if use_lipsync:
             if not _has_face:
                 print(
                     f"     [face-check] {_face_n}/{_face_total} sampled frames "

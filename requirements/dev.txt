@@ -12,7 +12,8 @@
 
 setuptools>=69
 wheel
-opencv-python-headless
+# Same ceiling as requirements/wav2lip.txt, so CI tests the OpenCV users get.
+opencv-python-headless<5
 numpy>=2.0,<2.4
 soundfile
 # The Ollama pull and Verify tests patch requests (a runtime dependency).

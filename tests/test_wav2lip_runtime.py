@@ -1,4 +1,7 @@
+import tempfile
 import unittest
+from pathlib import Path
+from types import SimpleNamespace
 
 from videotranslator.wav2lip_runtime import (
     WAV2LIP_BASE_REQUIREMENTS,
@@ -32,6 +35,17 @@ class Wav2LipRuntimeTests(unittest.TestCase):
         )
 
         self.assertEqual(missing, ["librosa"])
+
+    def test_an_installed_opencv_5_is_replaced(self):
+        # OpenCV 5 imports fine but has no CascadeClassifier: importable is not enough.
+        cases = {'opencv_version = "4.14.0.94"\n': [], 'opencv_version = "5.1.0.95"\n': ["opencv-python<5"],
+                 "unreadable": [], None: []}     # a distribution's cv2 may have no version.py
+        for text, expected in cases.items():
+            with self.subTest(version=text), tempfile.TemporaryDirectory() as tmp:
+                if text is not None:
+                    (Path(tmp) / "version.py").write_text(text, encoding="utf-8")
+                spec = SimpleNamespace(origin=str(Path(tmp) / "__init__.py"))
+                self.assertEqual(missing_wav2lip_base_packages(find_spec=lambda name: spec), expected)
 
     def test_missing_face_packages_maps_basicsr_to_new_basicsr(self):
         missing = missing_wav2lip_face_packages(

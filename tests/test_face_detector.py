@@ -1,3 +1,4 @@
+import importlib.util
 import os
 import tempfile
 import unittest
@@ -8,6 +9,7 @@ from videotranslator.face_detector import (
     DEFAULT_SAMPLE_FRAMES,
     compute_face_ratio,
     count_face_frames,
+    count_faces_in_frame,
     decide_has_faces,
     sample_frames_via_ffmpeg,
 )
@@ -76,6 +78,20 @@ class CountFaceFramesTests(unittest.TestCase):
             face, total = count_face_frames(["a", "b"])
             self.assertEqual(face, 2)
             self.assertEqual(total, 2)
+
+
+@unittest.skipUnless(importlib.util.find_spec("cv2"), "OpenCV is not installed")
+class RealOpenCvTests(unittest.TestCase):
+    def test_the_haar_cascade_runs_on_the_installed_opencv(self):
+        # Fails on OpenCV 5, which has no CascadeClassifier: every other test
+        # here mocks count_faces_in_frame, so CI never saw lip sync crash.
+        import cv2
+        import numpy
+
+        with tempfile.TemporaryDirectory() as tmp:
+            frame = os.path.join(tmp, "blank.png")
+            self.assertTrue(cv2.imwrite(frame, numpy.zeros((120, 160, 3), dtype=numpy.uint8)))
+            self.assertEqual(count_faces_in_frame(frame), 0)
 
 
 class SampleFramesViaFfmpegTests(unittest.TestCase):

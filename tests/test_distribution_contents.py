@@ -125,7 +125,7 @@ class ReleaseArchiveTests(unittest.TestCase):
                 self.assertEqual((unpacked / "requirements" / path.name).read_bytes(),
                                  path.read_bytes())
             constraints = system_packages.pip_constraint_args(unpacked)
-            self.assertEqual(constraints.count("-c"), 3)
+            self.assertEqual(constraints.count("-c"), len(system_packages.CONSTRAINT_PROFILES))
 
 
 class DistributionContentsTests(unittest.TestCase):

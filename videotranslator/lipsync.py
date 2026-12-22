@@ -100,10 +100,11 @@ def apply_lipsync(
             f"Wav2Lip work directory is not writable: {wav2lip_work_dir}"
         ) from exc
 
-    out_path = os.path.join(tmp_dir, "video_lipsync.mp4")
+    # Wav2Lip runs in another folder: a relative path (-o out.mp4) would not be found.
+    out_path = os.path.abspath(os.path.join(tmp_dir, "video_lipsync.mp4"))
     cmd = build_wav2lip_command(
-        video_path,
-        audio_path,
+        os.path.abspath(video_path),
+        os.path.abspath(audio_path),
         out_path,
         inference_py=inference_py,
         checkpoint_path=wav2lip_model,

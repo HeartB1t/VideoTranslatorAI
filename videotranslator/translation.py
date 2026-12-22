@@ -252,6 +252,7 @@ def translate_segments(
             )
         except Exception as e:
             print(f"     ! Ollama unavailable ({e}), falling back to Google Translate.", flush=True)
+            _restore_quality_flags(segments, flags_before_ollama)   # it may stop halfway
             engine = "google"
         else:
             # Ollama answered the health check but may still fail on every

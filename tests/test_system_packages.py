@@ -100,7 +100,7 @@ class PlanTests(unittest.TestCase):
         cmd = sp.pip_install_command("py", ["sacremoses"])
         root = Path(__file__).resolve().parents[1]
         for name in ("requirements/core.txt", "requirements/optional.txt",
-                     "requirements/gpu-cu124.txt"):
+                     "requirements/wav2lip.txt", "requirements/gpu-cu124.txt"):
             with self.subTest(profile=name):
                 index = cmd.index(str(root / name))
                 self.assertEqual(cmd[index - 1], "-c")

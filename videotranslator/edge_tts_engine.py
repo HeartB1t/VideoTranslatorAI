@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import os
 from collections.abc import Awaitable, Callable
 from typing import Any
 
+from videotranslator.tts_audio import has_usable_audio
 from videotranslator.tts_text_sanitizer import sanitize_for_tts
 
 
@@ -54,6 +56,11 @@ async def tts_segment(
                 )
 
 
+# Each failed segment waits about 15 s in retries: with no connection, a long
+# video would take half an hour to say so.
+GIVE_UP_AFTER = 12
+
+
 async def tts_all(
     segments: list[dict],
     voice: str,
@@ -62,7 +69,6 @@ async def tts_all(
     *,
     max_concurrent: int = 4,
     segment_runner: Callable[..., Awaitable[None]] = tts_segment,
-    exists: Callable[[str], bool] = os.path.exists,
     log: LogCallback = print,
 ) -> list[str]:
     """Generate all Edge-TTS segments with bounded HTTP concurrency."""
@@ -71,7 +77,7 @@ async def tts_all(
     total = len(segments)
     files = [os.path.join(tmp_dir, f"seg_{i:04d}.mp3") for i in range(total)]
     sem = asyncio.Semaphore(max(1, max_concurrent))
-    done_counter = {"n": 0, "failed": 0}
+    done_counter = {"n": 0, "failed": 0, "voiced": 0}
 
     async def run_one(i: int) -> None:
         text = (segments[i].get("text_tgt") or "").strip()
@@ -79,9 +85,15 @@ async def tts_all(
         if not text:
             return
         async with sem:
-            await segment_runner(text, voice, files[i], rate=rate)
-        if not exists(files[i]):
+            if done_counter["voiced"] or done_counter["failed"] < GIVE_UP_AFTER:
+                await segment_runner(text, voice, files[i], rate=rate)
+        if has_usable_audio(files[i]):
+            done_counter["voiced"] += 1
+        else:
             done_counter["failed"] += 1
+            # edge_tts opens the output before connecting: a failure leaves it empty.
+            with contextlib.suppress(OSError):
+                os.remove(files[i])
         done_counter["n"] += 1
         if done_counter["n"] % 10 == 0 or done_counter["n"] == total:
             log(f"     {done_counter['n']}/{total}...", end="\r", flush=True)

@@ -1,5 +1,10 @@
+import contextlib
+import http.server
+import importlib.util
+import io
 import os
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -221,10 +226,32 @@ class InputSourceTests(unittest.TestCase):
             self._resolve(info)
 
     def test_resolve_stream_url_passes_a_direct_url_without_codec_metadata(self):
-        # A direct media link often carries no codec info; it must still pass.
-        info = {"title": "Direct", "url": "https://cdn/clip.mp4"}
+        # What the generic extractor returns for http://host/clip.mp4 (yt-dlp
+        # 2026.12.12): vcodec present but None, acodec absent, no height.
+        fmt = {"format_id": "mp4", "url": "https://cdn/clip.mp4", "ext": "mp4",
+               "vcodec": None, "protocol": "https", "video_ext": "mp4",
+               "audio_ext": "none", "resolution": None}
+        info = {"title": "Direct", "direct": True, "formats": [fmt], **fmt}
         (url, _title), _ = self._resolve(info)
         self.assertEqual(url, "https://cdn/clip.mp4")
+        # The formats scan alone accepts it too.
+        (url, _title), _ = self._resolve({"title": "Direct", "formats": [fmt]})
+        self.assertEqual(url, "https://cdn/clip.mp4")
+
+    def test_resolve_stream_url_prefers_known_muxed_to_unknown_codecs(self):
+        info = {"title": "Clip", "formats": [
+            {"url": "known", "acodec": "aac", "vcodec": "avc1", "height": 360},
+            {"url": "unknown", "vcodec": None, "height": 720},
+        ]}
+        (url, _title), _ = self._resolve(info)
+        self.assertEqual(url, "known")
+
+    def test_resolve_stream_url_rejects_video_only_formats(self):
+        # "none" is a track known to be missing, whatever the other codec says.
+        for vcodec in ("avc1", None):
+            with self.subTest(vcodec=vcodec), self.assertRaises(RuntimeError):
+                fmt = {"url": "https://cdn/v.m4s", "acodec": "none", "vcodec": vcodec}
+                self._resolve({"title": "x", "formats": [fmt], **fmt})
 
     def test_emit_download_warnings_is_noop_without_callback(self):
         # Must not raise when there is no log sink.
@@ -562,6 +589,201 @@ class CookieFallbackTests(unittest.TestCase):
             resolve_stream_url("https://youtu.be/x", ytdlp_cls=Blocked, log_cb=logs.append)
         self.assertEqual(len(Blocked.calls), 1)
         self.assertTrue(any("VPN" in line for line in logs))
+
+
+DATA_403 = "ERROR: unable to download video data: HTTP Error 403: Forbidden"
+
+
+class Data403RetryTests(unittest.TestCase):
+    """A 403 on the video data is retried from a new extraction."""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.folder = Path(self._tmp.name)
+        self.logs = []
+        self.pauses = []
+        self.partial = None
+        self.browser = mock.patch("videotranslator.input_source._detect_browser",
+                                  return_value=None).start()
+        mock.patch("videotranslator.js_runtime.ensure_js_runtime", return_value={}).start()
+        mock.patch("videotranslator.input_source._configured_cookies_file",
+                   return_value=None).start()
+        self.addCleanup(mock.patch.stopall)
+
+    def _download(self, errors, download=download_url):
+        """Run ``download`` on a yt-dlp whose successive attempts raise ``errors``
+        (None: it works), and return (result, the options of each attempt)."""
+        calls = []
+        folder, partial = self.folder, self.partial
+
+        class FakeYDL:
+            def __init__(self, opts):
+                calls.append(opts)
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                return None
+
+            def extract_info(self, url, download):
+                error = errors[len(calls) - 1]
+                if error is not None:
+                    if partial is not None:
+                        partial.write_bytes(b"half")
+                    raise error
+                (folder / "clip.mp4").write_bytes(b"x")
+                return {"title": "clip"}
+
+            def prepare_filename(self, info):
+                return str(folder / "clip.mp4")
+
+        self.calls = calls
+        return download("https://youtu.be/x", folder, ytdlp_cls=FakeYDL,
+                        log_cb=self.logs.append, sleep=self.pauses.append)
+
+    def _advice(self):
+        return [line for line in self.logs if "VPN" in line]
+
+    def test_a_refused_download_is_retried_without_advice(self):
+        for download in (download_url, download_audio_url):
+            with self.subTest(download=download.__name__):
+                self.logs.clear()
+                self.pauses.clear()
+                result = self._download([RuntimeError(DATA_403), None], download)
+                self.assertEqual(result, str(self.folder / "clip.mp4"))
+                self.assertEqual(len(self.calls), 2)
+                self.assertEqual(len(self.pauses), 1)
+                self.assertTrue(any("attempt 2 of 3" in line for line in self.logs))
+                self.assertEqual(self._advice(), [])
+
+    def test_a_retry_drops_its_own_partial_file_only(self):
+        other, own = self.folder / "other.mp4.part", self.folder / "clip.mp4.part"
+        other.write_bytes(b"keep")
+        self.pauses = mock.Mock()
+        self.pauses.append.side_effect = lambda _s: self.assertEqual(
+            (own.exists(), other.exists()), (False, True))
+        self.partial = own
+        self._download([RuntimeError(DATA_403), None])
+        self.pauses.append.assert_called_once()
+
+    def test_the_advice_comes_once_after_the_last_attempt(self):
+        with self.assertRaisesRegex(RuntimeError, "HTTP Error 403"):
+            self._download([RuntimeError(DATA_403)] * 9)
+        self.assertEqual(len(self.calls), 3)
+        self.assertEqual(len(self.pauses), 2)
+        self.assertEqual(len([line for line in self.logs if "anti-bot" in line]), 1)
+        self.assertIn("VPN", "".join(self.logs[-2:]))
+
+    def test_other_refusals_are_not_retried(self):
+        for message in (
+            "ERROR: [youtube] x: Sign in to confirm you're not a bot",
+            "ERROR: unable to download video data: HTTP Error 429: Too Many Requests",
+            "ERROR: [youtube] x: Join this channel to get access to members-only content",
+            "ERROR: [generic] clip: Unable to download webpage: HTTP Error 403: Forbidden "
+            "(caused by <HTTPError 403: Forbidden>)",
+        ):
+            with self.subTest(message=message):
+                with self.assertRaises(RuntimeError):
+                    self._download([RuntimeError(message)] * 9)
+                self.assertEqual(len(self.calls), 1)
+                self.assertEqual(self.pauses, [])
+
+    def test_the_cookie_retry_does_not_use_up_an_attempt(self):
+        self.browser.return_value = ("chrome",)
+        cookies = _CookieLoadError("failed to load cookies")
+        self._download([cookies, RuntimeError(DATA_403), RuntimeError(DATA_403), None])
+        self.assertEqual(["cookiesfrombrowser" in opts for opts in self.calls],
+                         [True, False, False, False])
+        self.assertEqual(len(self.pauses), 2)
+
+    def test_readable_cookies_are_kept_on_the_retry(self):
+        self.browser.return_value = ("firefox",)
+        self._download([RuntimeError(DATA_403), None])
+        self.assertEqual([opts.get("cookiesfrombrowser") for opts in self.calls],
+                         [("firefox",)] * 2)
+
+
+class _MediaHandler(http.server.BaseHTTPRequestHandler):
+    """Two links to one name: the first breaks off and then answers 403, the
+    second serves other bytes. The generic extractor asks once before the data."""
+
+    OLD, NEW = b"o" * 40_000, b"n" * 90_000
+    BREAKS_OFF = True
+
+    def log_message(self, *args):
+        pass
+
+    def do_GET(self):
+        hits = self.server.hits = getattr(self.server, "hits", 0) + 1
+        if self.path == "/page.mp4" or (hits == 3 and self.BREAKS_OFF):
+            return self.send_error(403)
+        first = self.BREAKS_OFF and hits < 3
+        body = self.OLD if first else self.NEW
+        start = int((self.headers.get("Range") or "bytes=0-")[6:].split("-")[0])
+        self.send_response(206 if start else 200)
+        self.send_header("Content-Type", "video/mp4")
+        self.send_header("Content-Length", str(len(body) - start))
+        if start:
+            self.send_header("Content-Range", f"bytes {start}-{len(body) - 1}/{len(body)}")
+        self.end_headers()
+        try:
+            self.wfile.write(body[start:len(body) // 2] if first else body[start:])
+        except OSError:
+            pass
+
+
+class _PlainMediaHandler(_MediaHandler):
+    BREAKS_OFF = False
+
+
+@unittest.skipUnless(importlib.util.find_spec("yt_dlp"), "yt-dlp is not installed")
+class RealYtdlpTests(unittest.TestCase):
+    """The real yt-dlp on a local server: its error texts, files and metadata."""
+
+    def _serve(self, handler):
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        return server, f"http://127.0.0.1:{server.server_port}"
+
+    def setUp(self):
+        for patch in (
+            mock.patch.dict(os.environ, {"NO_PROXY": "127.0.0.1", "no_proxy": "127.0.0.1"}),
+            mock.patch("videotranslator.js_runtime.ensure_js_runtime", return_value={}),
+            mock.patch("videotranslator.input_source._detect_browser", return_value=None),
+            mock.patch("videotranslator.input_source._configured_cookies_file",
+                       return_value=None),
+        ):
+            patch.start()
+            self.addCleanup(patch.stop)
+        for redirect in (contextlib.redirect_stdout, contextlib.redirect_stderr):
+            quiet = redirect(io.StringIO())
+            quiet.__enter__()
+            self.addCleanup(quiet.__exit__, None, None, None)
+
+    def test_a_partial_file_is_not_resumed_onto_the_new_link(self):
+        _server, base = self._serve(_MediaHandler)
+        with tempfile.TemporaryDirectory() as tmp:
+            others = Path(tmp) / "someone-else.part"
+            others.write_bytes(b"keep")
+            path = download_url(f"{base}/clip.mp4", tmp, sleep=lambda _s: None)
+            self.assertEqual(Path(path).read_bytes(), _MediaHandler.NEW)
+            self.assertEqual(sorted(os.listdir(tmp)), ["clip.mp4", "someone-else.part"])
+
+    def test_a_403_on_the_page_is_asked_once(self):
+        server, base = self._serve(_PlainMediaHandler)
+        with tempfile.TemporaryDirectory() as tmp, \
+                self.assertRaisesRegex(Exception, "HTTP Error 403"):
+            download_url(f"{base}/page.mp4", tmp, sleep=lambda _s: self.fail("retried"))
+        self.assertEqual(server.hits, 1)
+
+    def test_a_direct_media_link_is_playable_live(self):
+        _server, base = self._serve(_PlainMediaHandler)
+        self.assertEqual(resolve_stream_url(f"{base}/clip.mp4"),
+                         (f"{base}/clip.mp4", "clip"))
 
 
 if __name__ == "__main__":

@@ -251,6 +251,8 @@ class OllamaLiveTranslatorTests(unittest.TestCase):
                 return {"response": "Ciao"}
 
         def post(url, json, timeout):
+            if url.endswith("/api/show"):
+                return Resp()
             sent.append((json, timeout))
             urls.append(url)
             return Resp()
@@ -271,6 +273,61 @@ class OllamaLiveTranslatorTests(unittest.TestCase):
         for payload, _timeout in sent:
             self.assertEqual(payload["options"]["num_ctx"], lt.LIVE_OLLAMA_NUM_CTX)
             self.assertFalse(payload["think"])
+
+    LINE = "We do not know what they want from us."
+
+    def _live_with_daemon(self, show, answer):
+        """prepare() + translate() against a daemon answering ``answer(payload)``."""
+        import sys
+        import types
+        from unittest import mock
+        sent = []
+
+        class Resp:
+            def __init__(self, body):
+                self._body = body
+
+            def raise_for_status(self):
+                pass
+
+            def json(self):
+                return self._body
+
+        def post(url, json, timeout):
+            if url.endswith("/api/show"):
+                return Resp(show)
+            sent.append(json)
+            return Resp(answer(json))
+
+        tr = OllamaLiveTranslator(model="qwen3:4b", health_check=self._ok_health)
+        with mock.patch.dict(sys.modules, {"requests": types.SimpleNamespace(post=post)}):
+            tr.prepare("en", "it")
+            return tr, tr.translate(self.LINE), sent
+
+    def test_model_that_always_reasons_is_reported_as_too_slow(self):
+        leak = "Okay, let me tackle this dubbing translation request. The user wants"
+
+        def answer(payload):
+            if payload["think"]:
+                return {"response": "", "thinking": leak, "done_reason": "length"}
+            return {"response": leak, "done_reason": "length"}
+
+        tr, out, sent = self._live_with_daemon({"thinking": {"values": [True]}}, answer)
+        self.assertEqual((out.ok, out.error, out.text), (False, "timeout", self.LINE))
+        self.assertTrue(all(p["think"] is True for p in sent))
+        self.assertNotIn("/no_think", sent[-1]["prompt"])
+        self.assertIn("too slow for live", tr.describe({"models": []}))
+
+    def test_leaked_reasoning_is_not_shown(self):
+        leak = "Okay, let me tackle this dubbing translation request. The user wants"
+        _tr, out, sent = self._live_with_daemon({}, lambda p: {"response": leak})
+        self.assertEqual((out.ok, out.error, out.text), (False, "error", self.LINE))
+        self.assertEqual(len(sent), 2)          # warm-up + one call: no retry
+
+    def test_a_line_left_as_it_is_does_not_count_as_an_engine_error(self):
+        # Three errors in a row pause the live translation.
+        _tr, out, _sent = self._live_with_daemon({}, lambda p: {"response": self.LINE})
+        self.assertEqual((out.ok, out.error, out.text), (True, None, self.LINE))
 
     def test_describe_says_load_time_and_cpu_share(self):
         tr = OllamaLiveTranslator(model="qwen3:32b", health_check=self._ok_health,

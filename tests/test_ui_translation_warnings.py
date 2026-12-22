@@ -1,4 +1,4 @@
-"""GUI surfacing of translation failures (Google rate limit)."""
+"""GUI surfacing of translation and voice failures."""
 
 import types
 import unittest
@@ -7,6 +7,7 @@ from unittest import mock
 import video_translator_gui as legacy
 from videotranslator.quality_flags import FLAG_TRANSLATION_FALLBACK
 from videotranslator.translation import TranslationUnavailableError
+from videotranslator.tts_audio import TtsUnavailableError
 
 
 def _fake_app():
@@ -44,6 +45,11 @@ class ErrorKeyTests(unittest.TestCase):
         )
         self.assertIsNone(legacy._error_key_for(RuntimeError("x")))
 
+    def test_voice_unavailable_has_dedicated_message(self):
+        self.assertEqual(
+            legacy._error_key_for(TtsUnavailableError("x")), "msg_tts_unavailable",
+        )
+
 
 class OnDoneDialogTests(unittest.TestCase):
     def _on_done(self, *args):
@@ -64,11 +70,12 @@ class OnDoneDialogTests(unittest.TestCase):
         self.assertIn(": 4.", box.showwarning.call_args.args[1])
 
     def test_failure_uses_specific_message(self):
-        box = self._on_done(False, "msg_translation_unavailable")
-        self.assertEqual(
-            box.showerror.call_args.args[1],
-            legacy.UI_STRINGS["en"]["msg_translation_unavailable"],
-        )
+        for key in ("msg_translation_unavailable", "msg_tts_unavailable"):
+            with self.subTest(key=key):
+                box = self._on_done(False, key)
+                self.assertEqual(
+                    box.showerror.call_args.args[1], legacy.UI_STRINGS["en"][key],
+                )
 
     def test_failure_without_key_uses_generic_message(self):
         box = self._on_done(False)

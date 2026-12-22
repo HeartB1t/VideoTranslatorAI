@@ -8,9 +8,22 @@ loading Tk, Whisper or the TTS engines.
 from __future__ import annotations
 
 import math
+import os
 import subprocess
 from collections.abc import Callable
 from typing import Any
+
+
+class TtsUnavailableError(RuntimeError):
+    """No voice engine produced audio for any segment with text to speak."""
+
+
+def has_usable_audio(path: str) -> bool:
+    """True when ``path`` is a non-empty file (engines may leave empty ones)."""
+    try:
+        return os.path.getsize(path) > 0
+    except OSError:
+        return False
 
 
 def build_atempo_chain(ratio: float, max_ratio: float = 4.0) -> str:

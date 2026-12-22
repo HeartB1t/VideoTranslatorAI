@@ -53,13 +53,14 @@ def _size_in_b(name: str) -> int:
     return int(m.group(1)) if m else 0
 
 
-def _prefer_larger(name: str) -> tuple[int, str]:
-    """Sort key: ``(-size, name)`` so larger models come first.
+def _prefer_larger(name: str) -> tuple[int, bool, str]:
+    """Sort key: larger models first, then ``-instruct`` ones.
 
-    Falls back to alphabetical when sizes are equal or unparseable, which
-    keeps the ordering deterministic across runs and platforms.
+    At the same size the plain tag may be a model that always reasons
+    (``qwen3:4b``), far slower than ``qwen3:4b-instruct``. The name comes
+    last, which keeps the ordering deterministic across runs and platforms.
     """
-    return (-_size_in_b(name), name)
+    return (-_size_in_b(name), "-instruct" not in name.lower(), name)
 
 
 def _base_family(name: str) -> str:

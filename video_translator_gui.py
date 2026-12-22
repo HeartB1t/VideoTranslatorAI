@@ -600,6 +600,7 @@ from videotranslator.translation import (  # noqa: E402
     _marian_normalize_lang,
     translate_segments as _translate_segments_impl,
 )
+from videotranslator.tts_audio import TtsUnavailableError as _TtsUnavailableError  # noqa: E402
 
 
 def _count_fallback_segments(result) -> int:
@@ -617,6 +618,8 @@ def _error_key_for(exc: BaseException) -> str | None:
     """UI_STRINGS key of a specific error dialog for ``exc``, if any."""
     if isinstance(exc, TranslationUnavailableError):
         return "msg_translation_unavailable"
+    if isinstance(exc, _TtsUnavailableError):
+        return "msg_tts_unavailable"
     return None
 
 
@@ -981,6 +984,13 @@ def _ensure_wav2lip_assets():
 from videotranslator.lipsync import apply_lipsync as _apply_lipsync_impl  # noqa: E402
 
 
+def _check_faces(video_path: str, out_dir: str) -> tuple[bool, float, int, int]:
+    """The face check of the lip sync step, after providing the OpenCV it needs."""
+    _install_wav2lip_base_stack()
+    _system_packages.refresh_import_paths()
+    return _has_enough_faces(video_path, out_dir)
+
+
 def apply_lipsync(video_path: str, audio_path: str, tmp_dir: str) -> str:
     return _apply_lipsync_impl(
         video_path,
@@ -1165,7 +1175,7 @@ def _build_pipeline_runtime() -> _PipelineRuntime:
         generate_tts_xtts=generate_tts_xtts,
         generate_tts=generate_tts,
         build_dubbed_track=build_dubbed_track,
-        has_enough_faces=_has_enough_faces,
+        has_enough_faces=_check_faces,
         apply_lipsync=apply_lipsync,
     )
 

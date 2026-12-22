@@ -544,6 +544,8 @@ class OllamaLiveTranslator:
         self._src_name = ""
         self._tgt_name = ""
         self._is_qwen3 = False
+        self._thinking_only = False
+        self._langs = ("auto", "")
         self._warmup_s: float | None = None
 
     def prepare(self, src: str, tgt: str) -> None:
@@ -556,10 +558,12 @@ class OllamaLiveTranslator:
             raise LiveTranslateError("ollama", {})
         self._model = resolved or self._model_req
         self._is_qwen3 = "qwen3" in self._model.lower()
-        from .ollama_runtime import _ollama_lang_name
+        from .ollama_runtime import _ollama_lang_name, _ollama_thinking_only
+        self._langs = (src, tgt)
         self._src_name = _ollama_lang_name(src)
         self._tgt_name = _ollama_lang_name(tgt)
         if self._generate is None:          # warm the model up (best effort)
+            self._thinking_only = _ollama_thinking_only(self._api_url, self._model)
             start = self._clock()
             try:
                 self._http_generate(".", num_predict=1,
@@ -578,6 +582,8 @@ class OllamaLiveTranslator:
         parts = [f"Ollama {self._model}"]
         if self._warmup_s is not None:
             parts.append(f"loaded in {self._warmup_s:.1f} s")
+        if self._thinking_only:
+            parts.append("always reasons before it answers: too slow for live, pick qwen3:4b-instruct")
         try:
             if ps is None:
                 import requests
@@ -599,21 +605,27 @@ class OllamaLiveTranslator:
         return ", ".join(parts)
 
     def translate(self, text: str, *, context=(), timeout_s: float = 8.0) -> Outcome:
+        from .ollama_guard import REASONING, translation_problem
         from .ollama_prompt import build_translation_prompt
         from .ollama_runtime import _ollama_strip_preamble
         start = self._clock()
         prompt = build_translation_prompt(
             text, 0.0, self._src_name, self._tgt_name, slot_aware=False,
-            is_qwen3=self._is_qwen3, thinking=False, prev_text=None,
+            is_qwen3=self._is_qwen3, thinking=self._thinking_only, prev_text=None,
             next_text=None, global_context=None)
         try:
             if self._generate is not None:
                 raw = self._generate(prompt, num_predict=256, timeout=timeout_s)
             else:
-                raw = self._http_generate(prompt, num_predict=256,
+                raw = self._http_generate(prompt, num_predict=1536 if self._thinking_only else 256,
                                           timeout=(3.05, timeout_s), keep_alive="30m")
             out = _ollama_strip_preamble((raw or "").strip())
-            if not out:
+            if not out and self._thinking_only:
+                # Still reasoning when the budget ran out: too slow, not broken.
+                return Outcome(text, False, self._clock() - start, error="timeout")
+            # An untranslated line is shown as it is: three errors in a row would
+            # pause the translation, and a guest may already speak the target language.
+            if not out or translation_problem(out, text, *self._langs) == REASONING:
                 return Outcome(text, False, self._clock() - start, error="error")
             return Outcome(out, True, self._clock() - start)
         except Exception as exc:            # noqa: BLE001 - never raises to the caller
@@ -623,7 +635,7 @@ class OllamaLiveTranslator:
     def _http_generate(self, prompt: str, *, num_predict: int, timeout, keep_alive):
         import requests
         payload = {"model": self._model, "prompt": prompt, "stream": False,
-                   "think": False, "keep_alive": keep_alive,
+                   "think": self._thinking_only, "keep_alive": keep_alive,
                    "options": {"temperature": 0, "num_predict": num_predict,
                                "num_ctx": LIVE_OLLAMA_NUM_CTX}}
         resp = requests.post(f"{self._api_url}/api/generate", json=payload,

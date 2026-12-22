@@ -24,6 +24,11 @@ class OllamaStripPreambleThinkTests(unittest.TestCase):
         raw = "<think>I need to translate this carefully and"
         self.assertEqual(strip(raw), "")
 
+    def test_closing_tag_alone_drops_the_reasoning_before_it(self):
+        # qwen3:4b asked with think=false: its template already opened <think>.
+        raw = "Okay, the user wants Italian.\n\nSo: Ciao.\n</think>\n\nBuongiorno a tutti."
+        self.assertEqual(strip(raw), "Buongiorno a tutti.")
+
     def test_empty_closed_think_then_translation(self):
         raw = "<think></think>Risposta concisa."
         self.assertEqual(strip(raw), "Risposta concisa.")

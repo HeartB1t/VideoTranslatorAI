@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import contextlib
 import os
 import sys
+import time
 from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any, Protocol
@@ -145,32 +147,60 @@ def _is_cookie_load_error(exc: BaseException) -> bool:
     return "failed to load cookies" in str(exc).lower()
 
 
+# YouTube can refuse its player API to one extraction and leave only a format
+# whose data answers 403 (2026-12-21); a new extraction usually works.
+_DATA_403_ATTEMPTS = 3
+_DATA_403_PAUSE_S = 3.0
+
+
+def _is_data_403(exc: BaseException) -> bool:
+    text = str(exc).lower()
+    return "unable to download video data" in text and "http error 403" in text
+
+
+def _partial_files(opts: Mapping[str, Any]) -> set[Path]:
+    """The unfinished downloads yt-dlp keeps in the output folder to resume them."""
+    folder = Path(opts["outtmpl"]).parent
+    return {path for pattern in ("*.part", "*.part-Frag*", "*.ytdl")
+            for path in folder.glob(pattern)}
+
+
 def _run_ytdlp(
     ytdlp_cls: Callable[[dict[str, Any]], _YoutubeDLLike],
     opts: dict[str, Any],
     action: Callable[[_YoutubeDLLike], Any],
     log_cb: Callable[[str], None] | None,
+    sleep: Callable[[float], None] = time.sleep,
 ) -> Any:
     """Run ``action`` on a yt-dlp instance; retry once without browser cookies
-    when they cannot be read (locked or encrypted store), instead of failing."""
-    try:
-        with ytdlp_cls(opts) as ydl:
-            return action(ydl)
-    except Exception as exc:
-        browser = opts.get("cookiesfrombrowser")
-        if not (browser and _is_cookie_load_error(exc)):
-            emit_download_advice(exc, log_cb)
-            raise
+    when they cannot be read (locked or encrypted store), and a few times from
+    a new extraction when the site refuses the video data with a 403."""
+    older_partials = _partial_files(opts)
+    attempt = 1
+    while True:
+        try:
+            with ytdlp_cls(dict(opts)) as ydl:
+                return action(ydl)
+        except Exception as exc:
+            browser = opts.get("cookiesfrombrowser")
+            if browser and _is_cookie_load_error(exc):
+                if log_cb is not None:
+                    log_cb(f"[!] Could not read the {browser[0]} cookies (close the browser, or set "
+                           f"{COOKIES_FILE_KEY} to an exported cookies.txt): retrying without them.")
+                opts = {key: value for key, value in opts.items() if key != "cookiesfrombrowser"}
+                continue
+            if attempt >= _DATA_403_ATTEMPTS or not _is_data_403(exc):
+                emit_download_advice(exc, log_cb)
+                raise
+        attempt += 1
         if log_cb is not None:
-            log_cb(f"[!] Could not read the {browser[0]} cookies (close the browser, or set "
-                   f"{COOKIES_FILE_KEY} to an exported cookies.txt): retrying without them.")
-    retry = {key: value for key, value in opts.items() if key != "cookiesfrombrowser"}
-    try:
-        with ytdlp_cls(retry) as ydl:
-            return action(ydl)
-    except Exception as exc:
-        emit_download_advice(exc, log_cb)
-        raise
+            log_cb("[!] The site refused the video data (HTTP 403): asking for new "
+                   f"download links (attempt {attempt} of {_DATA_403_ATTEMPTS})...")
+        # The new links may be another format under the same name: never resume onto it.
+        for path in _partial_files(opts) - older_partials:
+            with contextlib.suppress(OSError):
+                path.unlink()
+        sleep(_DATA_403_PAUSE_S)
 
 
 def emit_download_warnings(log_cb: Callable[[str], None] | None) -> None:
@@ -330,11 +360,12 @@ def download_url(
     *,
     ytdlp_cls: Callable[[dict[str, Any]], _YoutubeDLLike] | None = None,
     log_cb: Callable[[str], None] | None = None,
+    sleep: Callable[[float], None] = time.sleep,
 ) -> str:
     """Download one URL with yt-dlp and return the final media path.
 
-    ``ytdlp_cls`` is injectable so tests can exercise the contract without
-    importing yt-dlp or touching the network.
+    ``ytdlp_cls`` and ``sleep`` are injectable so tests can exercise the
+    contract without importing yt-dlp, touching the network or waiting.
     """
     if ytdlp_cls is None:
         import yt_dlp
@@ -351,7 +382,7 @@ def download_url(
         info = ydl.extract_info(url, download=True)
         return resolve_downloaded_filename(ydl.prepare_filename(info))
 
-    filename = _run_ytdlp(ytdlp_cls, opts, action, log_cb)
+    filename = _run_ytdlp(ytdlp_cls, opts, action, log_cb, sleep)
     if log_cb is not None:
         log_cb(f"[+] Downloaded: {filename}")
     return filename
@@ -363,13 +394,14 @@ def download_audio_url(
     *,
     ytdlp_cls: Callable[[dict[str, Any]], _YoutubeDLLike] | None = None,
     log_cb: Callable[[str], None] | None = None,
+    sleep: Callable[[float], None] = time.sleep,
 ) -> str:
     """Download one URL audio-only with yt-dlp and return the final media path.
 
     Mirrors ``download_url`` (same JS-runtime setup and error advice) but uses
     the bestaudio options and probes audio containers to find the saved file.
-    ``ytdlp_cls`` is injectable so tests exercise the contract without yt-dlp or
-    the network.
+    ``ytdlp_cls`` and ``sleep`` are injectable so tests exercise the contract
+    without yt-dlp, the network or waiting.
     """
     if ytdlp_cls is None:
         import yt_dlp
@@ -388,7 +420,7 @@ def download_audio_url(
             extensions=_AUDIO_DOWNLOAD_EXTENSIONS,
         )
 
-    filename = _run_ytdlp(ytdlp_cls, opts, action, log_cb)
+    filename = _run_ytdlp(ytdlp_cls, opts, action, log_cb, sleep)
     if log_cb is not None:
         log_cb(f"[+] Downloaded audio: {filename}")
     return filename
@@ -399,31 +431,35 @@ def _pick_stream_url(info: dict[str, Any], max_height: int) -> str | None:
 
     Prefers the format yt-dlp already selected; otherwise scans every format for
     the tallest muxed one at or below ``max_height`` so both mpv (video+audio)
-    and PyAV (audio) read a single stream.
+    and PyAV (audio) read a single stream. For yt-dlp the string "none" is a
+    track known to be missing, while None or no key at all is an unknown codec
+    (the generic extractor on a direct media link).
     """
-    if (info.get("url") and info.get("acodec", "none") != "none"
-            and info.get("vcodec", "none") != "none"):
-        return info["url"]
-    best = None
-    for fmt in info.get("formats", []):
-        if (fmt.get("url") and fmt.get("acodec", "none") != "none"
-                and fmt.get("vcodec", "none") != "none"):
-            height = fmt.get("height") or 0
-            if height <= max_height and (best is None
-                                         or height > (best.get("height") or 0)):
-                best = fmt
-    if best is not None:
-        return best["url"]
-    # No muxed format. Fall back to the top-level URL only when it is not known
-    # to be video-only: a direct media link often carries no codec metadata and
+    def known_muxed(fmt: dict[str, Any]) -> bool:
+        return all((fmt.get(key) or "none") != "none" for key in ("acodec", "vcodec"))
+
+    def maybe_muxed(fmt: dict[str, Any]) -> bool:
+        return "none" not in (fmt.get("acodec"), fmt.get("vcodec"))
+
+    def tallest(accept: Callable[[dict[str, Any]], bool]) -> str | None:
+        fits = [fmt for fmt in info.get("formats") or []
+                if fmt.get("url") and accept(fmt) and (fmt.get("height") or 0) <= max_height]
+        return max(fits, key=lambda fmt: fmt.get("height") or 0)["url"] if fits else None
+
+    top = info.get("url")
+    if top and known_muxed(info):
+        return top
+    url = tallest(known_muxed)
+    if url:
+        return url
+    # No format known to be muxed. Fall back to the top-level URL only when it is
+    # not known to be video-only: a direct media link carries no codec metadata and
     # must still pass, but a known video-only stream would play muted and make
     # the live audio decoder fail with a cryptic IndexError, so reject it and let
     # resolve_stream_url raise a clear "no playable stream" message.
-    top = info.get("url")
-    if (top and info.get("vcodec", "none") != "none"
-            and info.get("acodec", "none") == "none"):
-        return None
-    return top
+    if top and (info.get("acodec") != "none" or info.get("vcodec") == "none"):
+        return top
+    return tallest(maybe_muxed)
 
 
 # yt-dlp player clients for the LIVE resolver only (downloads keep "default").
